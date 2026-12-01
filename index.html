@@ -148,6 +148,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
             <div class="campo dx-aplicada" id="dxProductoCampo" hidden>Presentación COVID <select id="dxProducto"><option value="">Seleccione…</option></select></div>
             <div class="campo dx-aplicada">Dónde se aplicó <select id="dxDonde"><option value="">En la unidad</option><option value="FUERA">Fuera de la unidad (casa a casa, brigada, escuela…)</option></select></div>
             <div class="campo dx-aplicada">Sede o jornada (si corresponde) <input id="dxLugar" placeholder="Sede de aplicación"></div>
+            <div class="campo dx-aplicada" id="dxGrupoSisCampo" hidden>Grupo para el informe SIS <select id="dxGrupoSis"></select></div>
           </div>
           <div id="dxRiesgo" hidden>
             <div class="campo">¿Tiene comorbilidades? <select id="dxTieneComorbilidades"><option value="">Seleccione…</option><option value="SI">Sí</option><option value="NO">No</option><option value="NO SABE">No sabe</option></select></div>
@@ -494,7 +495,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     </div>
     <div id="esaviMsg" class="msg" role="status" aria-live="polite"></div>
     <fieldset id="alertasBox" hidden><legend>Alertas de ESAVI de sus unidades</legend><div id="alertasTabla" class="tabla-wrap"></div></fieldset>
-    <fieldset><legend>Por contactar hoy</legend><p class="hint" id="esaviModoEnvio"></p><div id="esaviPendientes" class="tabla-wrap"><p class="hint">Cargando…</p></div></fieldset>
+    <fieldset><legend>Por contactar hoy</legend><p class="hint" id="esaviModoEnvio"></p>
+      <div id="esaviResumen" class="exp-acciones" hidden></div>
+      <div id="esaviPendientes" class="tabla-wrap"><p class="hint">Cargando…</p></div></fieldset>
     <fieldset><legend>Conglomerados (2 o más casos con el mismo lote o unidad en 30 días)</legend><div id="esaviConglomerados"></div></fieldset>
     <fieldset><legend>Reportes de ESAVI</legend><div id="esaviReportes" class="tabla-wrap"></div>
       <div class="filtros" style="margin-top:12px">
@@ -2731,11 +2734,26 @@ async function abrirFormDosis(modo, vacuna, dosis) {
   caja.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
+const GRUPOS_SIS = { PERSONAL: 'Personal de salud', RIESGO: 'Población en riesgo', EDUCATIVO: 'Personal educativo', JORNALERO: 'Jornaleros agrícolas' };
+/** Grupos del informe SIS (hoja 8) que aplican a la vacuna. */
+function gruposSis(nombre) {
+  const n = norm(nombre);
+  if (n.includes('HEPATITIS B')) return ['PERSONAL', 'RIESGO'];
+  if (n.includes('HEPATITIS A')) return ['RIESGO'];
+  if (/^SR( |$)/.test(n)) return ['PERSONAL', 'EDUCATIVO', 'JORNALERO'];
+  return [];
+}
+
 function alCambiarVacunaDosis(dosis) {
   const nombre = $('#dxVacuna').value;
   const esCovid = /COVID/i.test(nombre), esInfluenza = /INFLUENZA/i.test(nombre);
   $('#dxProductoCampo').hidden = MODO_DOSIS !== 'APLICADA' || !esCovid;
   $('#dxRiesgo').hidden = MODO_DOSIS !== 'APLICADA' || !(esCovid || esInfluenza);
+  // Grupo SIS: solo en las vacunas cuyo renglón del informe depende del grupo y no de la edad.
+  const grupos = MODO_DOSIS === 'APLICADA' ? gruposSis(nombre) : [];
+  $('#dxGrupoSisCampo').hidden = !grupos.length;
+  $('#dxGrupoSis').innerHTML = '<option value="">Ninguno (se clasifica por edad)</option>' +
+    grupos.map(g => `<option value="${g}">${esc(GRUPOS_SIS[g])}</option>`).join('');
   const anexo = anexoDeEdad(EXP.paciente.edad);
   const d = [...new Set(CAT.vacunas.filter(v => v.nombre === nombre && (MODO_DOSIS === 'PREVIA' || !anexo || v.anexos.includes(anexo))).flatMap(v => v.dosis))];
   $('#dxDosis').innerHTML = (MODO_DOSIS === 'PREVIA' ? '<option value="">No se conoce</option>' : '') + d.map(x => `<option ${x === dosis ? 'selected' : ''}>${esc(x)}</option>`).join('');
@@ -2795,7 +2813,8 @@ async function guardarDosis() {
           comorbilidades: $('#dxRiesgo').hidden || $('#dxTieneComorbilidades').value !== 'SI' ? [] :
             [...document.querySelectorAll('#dxComorbilidades input:checked')].map(c => c.value),
           personalSalud: $('#dxRiesgo').hidden ? '' : $('#dxPersonalSalud').checked ? 'SI' : 'NO',
-          grupoReporte: $('#dxRiesgo').hidden ? '' : $('#dxGrupoReporte').value }));
+          grupoReporte: $('#dxRiesgo').hidden ? '' : $('#dxGrupoReporte').value,
+          grupoSis: $('#dxGrupoSisCampo').hidden ? '' : $('#dxGrupoSis').value }));
     }
     await abrirExpediente(EXP.paciente.folio);
     msgExp('Dosis guardada');
@@ -4069,16 +4088,44 @@ async function cargarEsavi() {
 
 const ETIQUETA_CONTACTO = { ENVIAR: 'Enviar WhatsApp', LLAMAR: 'Llamar: no le llegó el WhatsApp', 'SIN RESPUESTA': 'Sin respuesta: llamar' };
 
+// Envío manual: abre WhatsApp con el mensaje y se marca como enviado solo cuando la persona lo confirma.
+const ENVIADOS_SESION = new Set();
+
+function textoWhatsApp(p) {
+  try { return new URL(p.url).searchParams.get('text') || ''; } catch (e) { return ''; }
+}
+
+function resumenEsavi(lista) {
+  const caja = $('#esaviResumen');
+  const enviar = lista.filter(p => p.tipo === 'ENVIAR' && !p.automatico);
+  const llamar = lista.filter(p => p.tipo !== 'ENVIAR').length;
+  caja.hidden = !lista.length;
+  if (!lista.length) return;
+  const hechos = enviar.filter(p => ENVIADOS_SESION.has(p.token + p.dia)).length;
+  caja.innerHTML = `<span class="hint"><b>${enviar.length - hechos}</b> por enviar por WhatsApp · <b>${llamar}</b> por llamar` +
+    (hechos ? ` · ${hechos} enviado(s) en esta sesión` : '') + '</span>' +
+    (enviar.length - hechos > 0 ? ' <button class="btn" type="button" id="btnSiguienteWa">Abrir el siguiente WhatsApp</button>' : '');
+  const sig = $('#btnSiguienteWa');
+  if (sig) sig.onclick = () => {
+    const b = [...document.querySelectorAll('#esaviPendientes button[data-enviar]')].find(x => !x.disabled && !x.dataset.abierto);
+    if (b) { b.scrollIntoView({ block: 'center', behavior: 'smooth' }); b.click(); }
+  };
+}
+
 function pintarPendientesEsavi(lista) {
   const cont = $('#esaviPendientes');
+  resumenEsavi(lista);
   const automatico = lista.length && lista[0].automatico;
   $('#esaviModoEnvio').textContent = !lista.length ? '' : automatico
     ?'Los WhatsApp se envían solos todos los días a las 10:00. Aquí quedan quienes no recibieron el mensaje o no contestaron en 3 días: llámeles y anote el resultado.'
-    : 'Envíe el WhatsApp con el botón (el envío automático aún no está activo). Si no contestan en 3 días, aparecen aquí para llamarles.';
+    : 'Toque "Enviar WhatsApp": se abre con el mensaje y la liga ya escritos; envíelo y luego confirme aquí que se envió. Si no contestan en 3 días, aparecen para llamarles.';
   const accion = (p, i) => {
     if (p.tipo === 'ENVIAR') {
       if (p.automatico) return '<span class="hint">Se envía hoy a las 10:00</span>';
-      return p.url ? `<button class="btn sec" type="button" data-enviar="${i}">Enviar WhatsApp</button>` : '<span class="hint">Teléfono no válido: llamar</span>';
+      if (!p.url) return '<span class="hint">Teléfono no válido: llamar</span>';
+      return ENVIADOS_SESION.has(p.token + p.dia) ? '<span class="hint">Enviado ✓</span>'
+        : `<button class="btn sec" type="button" data-enviar="${i}">Enviar WhatsApp</button>
+           <button class="btn sec" type="button" data-copiar="${i}" title="Copiar el mensaje para pegarlo en otro medio">Copiar mensaje</button>`;
     }
     return `<select data-llamada="${i}" aria-label="Resultado de la llamada">
         <option value="">Resultado de la llamada…</option>
@@ -4096,7 +4143,13 @@ function pintarPendientesEsavi(lista) {
         <td>${accion(p, i)}</td>
       </tr>`).join('')}</tbody></table>`
     : '<p class="hint">No hay contactos pendientes hoy.</p>';
-  cont.querySelectorAll('button[data-enviar]').forEach(b => { b.onclick = () => enviarWhatsApp(lista[+b.dataset.enviar], b); });
+  cont.querySelectorAll('button[data-enviar]').forEach(b => { b.onclick = () => enviarWhatsApp(lista[+b.dataset.enviar], b, lista); });
+  cont.querySelectorAll('button[data-copiar]').forEach(b => {
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(textoWhatsApp(lista[+b.dataset.copiar])); b.textContent = 'Copiado ✓'; }
+      catch (e) { msgEsavi('No se pudo copiar el mensaje', true); }
+    };
+  });
   cont.querySelectorAll('select[data-llamada]').forEach(s => { s.onchange = () => registrarLlamada(lista[+s.dataset.llamada], s); });
 }
 
@@ -4123,16 +4176,27 @@ async function registrarLlamada(p, sel) {
   }
 }
 
-async function enviarWhatsApp(p, boton) {
-  window.open(p.url, '_blank', 'noopener');  // WhatsApp con el mensaje y la liga ya escritos
-  boton.disabled = true;
-  try {
-    await llamar('esaviMarcarEnviado', p.token, p.dia);
-    boton.textContent = 'Enviado ✓';
-  } catch (e) {
-    boton.disabled = false;
-    msgEsavi(e.message, true);
+async function enviarWhatsApp(p, boton, lista) {
+  if (boton.dataset.abierto) {
+    // Segundo toque: la persona confirma que ya envió el mensaje.
+    boton.disabled = true;
+    try {
+      await llamar('esaviMarcarEnviado', p.token, p.dia);
+      ENVIADOS_SESION.add(p.token + p.dia);
+      boton.textContent = 'Enviado ✓';
+      const copiar = boton.parentElement.querySelector('button[data-copiar]');
+      if (copiar) copiar.remove();
+      resumenEsavi(lista);
+    } catch (e) {
+      boton.disabled = false;
+      msgEsavi(e.message, true);
+    }
+    return;
   }
+  window.open(p.url, '_blank', 'noopener');  // WhatsApp con el mensaje y la liga ya escritos
+  boton.dataset.abierto = '1';
+  boton.textContent = 'Ya lo envié ✓';
+  boton.classList.remove('sec');
 }
 
 function pintarConglomerados(lista) {
