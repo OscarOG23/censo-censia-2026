@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+<script>window.RECURSOS_CENSIA = {"jsqr":"assets/vendor/jsqr-1.4.0-bc40c8a15196.js"};</script>
 <script>window.API_CENSIA = "https://script.google.com/macros/s/AKfycbxYr4pUuz1Modhvhk4s8EvthEkN7upYnMMhzeQlfGkABLzWkx52XVit_bYkwYx4kipK/exec";</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -73,6 +74,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     <div class="barra">
       <strong id="tituloForm">Nuevo registro</strong>
       <button class="btn sec" type="button" onclick="nuevo()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg>Nuevo registro</button>
+      <button class="btn sec" type="button" id="btnConsultarEnvio">Consultar último envío</button>
     </div>
 
     <form id="frm" data-vista="expediente" onsubmit="return guardar(event)">
@@ -239,11 +241,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
           </div>
           <div class="campo">Entidad <input id="entidad" autocomplete="off" placeholder="Escriba para filtrar"></div>
           <div class="campo">Municipio <input id="municipio" autocomplete="off" placeholder="Escriba para filtrar"></div>
-          <div class="campo">Colonia / localidad <input name="colonia" list="listaColonias" autocomplete="off"><datalist id="listaColonias"></datalist><span id="localidadHistorica" class="hint"></span></div>
-          <div class="campo" hidden>Localidad <input id="localidad" autocomplete="off" placeholder="Escriba para filtrar"></div>
-          <div class="campo">AGEB <input id="ageb" autocomplete="off" placeholder="Escriba para filtrar"></div>
-          <div class="campo">Calle <input name="calle"></div>
+          <div class="campo">Colonia <input name="colonia" list="listaColonias" autocomplete="off"><datalist id="listaColonias"></datalist></div>
+          <div class="campo">Localidad (INEGI) <input id="localidad" autocomplete="off" placeholder="Nombre o clave"><span id="localidadHistorica" class="hint"></span></div>
+          <div class="campo">Calle <input name="calle" list="listaCalles" autocomplete="off"><datalist id="listaCalles"></datalist></div>
           <div class="campo">No. ext. <input name="numExt"></div>
+          <div class="campo">AGEB <input id="ageb" autocomplete="off" placeholder="Se llena solo o con la calle"></div>
+          <div id="geoAyuda" class="ayuda campo ancho" role="status" aria-live="polite"></div>
           <div class="campo">Teléfono <input name="telefono" inputmode="tel"></div>
           <div class="campo ancho"><label><input type="checkbox" name="seguimientoWA" value="SI"> Acepta seguimiento por WhatsApp para vigilar molestias después de la vacuna (ESAVI)</label>
             <span class="hint">Se le enviará una liga a una encuesta breve. Sus datos solo se usan para la vigilancia de la vacunación.</span></div>
@@ -750,8 +753,8 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
 })(this, function (C) {
   // Formato CENSIA 2026: la columna "No." viene preimpresa y no se escribe.
   const PERSONA = ['paterno', 'materno', 'nombre', 'nac_dia', 'nac_mes', 'nac_anio', 'edad',
-    'sexo', 'derechohabiencia', 'indigena', 'mig_regular', 'mig_irregular', 'entidad_nombre',
-    'municipio_nombre', 'localidad_nombre', 'ageb_nombre', 'calle', 'numero', 'colonia', 'curp'];
+    'sexo', 'derechohabiencia', 'indigena', 'mig_regular', 'mig_irregular', 'entidad_clave', 'entidad_nombre',
+    'municipio_clave', 'municipio_nombre', 'localidad_clave', 'ageb_clave', 'localidad_nombre', 'ageb_nombre', 'calle', 'numero', 'colonia', 'curp'];
   const ACOMPANANTE = ['acomp_nombre', 'acomp_nac_dia', 'acomp_nac_mes', 'acomp_nac_anio',
     'acomp_edad', 'acomp_sexo', 'parentesco'];
   const FUM = ['fum_dia', 'fum_mes', 'fum_anio'];
@@ -762,19 +765,45 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     '1-C': PERSONA.concat(FUM),
   };
 
+  // Colores oficiales para registrar el biológico en el censo nominal de campo: cambian por mes
+  // de aplicación (ene morado, feb rojo, mar azul, abr verde, y se repite: may morado, ...).
+  const COLORES_MES = [
+    { nombre: 'MORADO', rgb: [0.35, 0.2, 0.6] }, { nombre: 'ROJO', rgb: [0.85, 0.1, 0.1] },
+    { nombre: 'AZUL', rgb: [0.1, 0.3, 0.85] }, { nombre: 'VERDE', rgb: [0.05, 0.5, 0.2] },
+  ];
+  /** Color del mes de una fecha 'yyyy-MM-dd'; null si la fecha no es exacta (se imprime en negro). */
+  function colorDelMes(fecha) {
+    const m = /^\d{4}-(\d{2})-\d{2}/.exec(String(fecha || ''));
+    const mes = m ? Number(m[1]) : 0;
+    return mes >= 1 && mes <= 12 ? COLORES_MES[(mes - 1) % 4] : null;
+  }
+
+  const AGEB = /^\d{3}[0-9A-Z]$/;
   const texto = v => String(v == null ? '' : v).trim().toUpperCase();
   const marca = condicion => (condicion ? 'X' : '');
   const NO_CONSTA = 'NO CONSTA';  // dosis previa sin el dato en la cartilla; la casilla es angosta
   const dato = t => (t === NO_CONSTA ? 'N/C' : t);
 
+  /** Claves INEGI: del código de 9 dígitos del AGEB (entidad 2 + municipio 3 + localidad 4) o, si el
+   *  registro no lo trae, de las que resolvió el servidor por nombres (r.claves). */
+  function clavesGeograficas(r) {
+    const m = /^(\d{2})(\d{3})(\d{4})$/.exec(String(r.ageb == null ? '' : r.ageb).trim());
+    if (m) return { entidad: m[1], municipio: m[2], localidad: m[3] };
+    const c = r.claves || {};
+    return { entidad: c.entidad || '', municipio: c.municipio || '', localidad: c.localidad || '' };
+  }
+
   /** Valores (texto) por campo del formato para una persona, más sus vacunas y avisos. */
-  function filaPersona(r, { anexo, referencia, equivalencias, clavesVacunas }) {
+  function filaPersona(r, { anexo, referencia, equivalencias, clavesVacunas, periodo }) {
+    const desde = (periodo && periodo.desde) || '';
+    const hasta = (periodo && periodo.hasta) || '9999-12-31';
     const modoEdad = anexo === '1-A' ? 'aamm' : 'anios';  // 2026: solo 1-A dice "EDAD (aa/mm)"
     const nac = C.partesFecha(r.fechaNacimiento);
     const acomp = C.datosDeCurp(r.acompCurp);
     const acompNac = C.partesFecha(acomp && acomp.fechaNacimiento);
     const fum = C.norm(r.embarazada) === 'SI' ? C.partesFecha(r.fum) : C.partesFecha('');
     const migratorio = C.norm(r.estatusMigratorio);
+    const clavesGeo = clavesGeograficas(r);
     const todos = {
       paterno: texto(r.paterno), materno: texto(r.materno), nombre: texto(r.nombre),
       nac_dia: nac.dia, nac_mes: nac.mes, nac_anio: nac.anio,
@@ -782,8 +811,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       sexo: C.sexoFormato(r.sexo), derechohabiencia: C.derechohabienciaCodigo(r.derechohabiencia),
       indigena: marca(C.norm(r.indigena) === 'SI'),
       mig_regular: marca(migratorio === 'REGULAR'), mig_irregular: marca(migratorio === 'IRREGULAR'),
+      entidad_clave: clavesGeo.entidad, municipio_clave: clavesGeo.municipio, localidad_clave: clavesGeo.localidad,
       entidad_nombre: texto(r.entidad), municipio_nombre: texto(r.municipio),
-      localidad_nombre: texto(r.localidad), ageb_nombre: texto(r.ageb),
+      localidad_nombre: texto(r.localidad),
+      // AGEB INEGI (3 dígitos + verificador) va en sus 4 cajitas; un dato antiguo que no lo es, en NOMBRE.
+      ageb_clave: AGEB.test(texto(r.ageb)) ? texto(r.ageb) : '',
+      ageb_nombre: AGEB.test(texto(r.ageb)) || /^\d{9}$/.test(texto(r.ageb)) ? '' : texto(r.ageb),
       calle: texto(r.calle), numero: texto(r.numExt), colonia: texto(r.colonia),
       telefono: texto(r.telefono), curp: texto(r.curp),
       acomp_nombre: texto(r.acompNombre),
@@ -797,6 +830,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     CAMPOS[anexo].forEach(k => { campos[k] = todos[k]; });
 
     const vacunas = {};
+    const colores = {};
     const usadas = {};
     const avisos = [];
     (r.vacunas || []).forEach(v => {
@@ -820,11 +854,15 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         if (String(v.fecha) < String(previa.fecha)) return;
       }
       usadas[clave] = v;
+      // Solo lleva color lo aplicado dentro del periodo consultado; el histórico y los
+      // antecedentes de la cartilla van en negro.
+      const fecha = String(v.fecha || '');
+      colores[clave] = texto(v.origen) === 'APLICADA' && fecha >= desde && fecha <= hasta ? colorDelMes(fecha) : null;
       vacunas[clave] = {
         fecha: C.fechaCorta(v.fecha), lote: dato(texto(v.lote)), caducidad: dato(C.fechaCorta(v.caducidad)),
       };
     });
-    return { campos, vacunas, avisos };
+    return { campos, vacunas, colores, avisos };
   }
 
   const INTERLINEA = 1.15;
@@ -884,7 +922,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
    * Escribe `valor` dentro de `caja` (origen arriba-izquierda). vert: 'arriba' (celdas del
    * formato), 'abajo' (sobre una línea del encabezado) o 'centro' (recuadros y cajitas).
    */
-  function dibujar(pagina, fuente, altoPagina, caja, valor, { vert = 'arriba', alin } = {}, PDFLib) {
+  function dibujar(pagina, fuente, altoPagina, caja, valor, { vert = 'arriba', alin, rgb } = {}, PDFLib) {
     const vertical = caja.rot === 90 || caja.rot === -90;
     const largo = (vertical ? caja.h : caja.w) - 2 * Math.min(MARGEN, (vertical ? caja.h : caja.w) * 0.05);
     const grueso = (vertical ? caja.w : caja.h) - 2 * Math.min(MARGEN, (vertical ? caja.w : caja.h) * 0.05);
@@ -896,7 +934,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     if (!lineas.length) return;
     const abajo = altoPagina - (caja.y + caja.h);  // borde inferior en coordenadas PDF
     const arriba = altoPagina - caja.y;
-    const color = PDFLib.rgb(0, 0, 0);
+    const color = rgb ? PDFLib.rgb(...rgb) : PDFLib.rgb(0, 0, 0);
 
     if (vertical) {  // de abajo hacia arriba, centrado en la caja
       const ancho = fuente.widthOfTextAtSize(lineas[0], tam);
@@ -935,7 +973,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
    * sin ellos se usa Helvetica.
    */
   async function llenarAnexo({ PDFLib, mapa, fondo, anexo, registros, encabezado, referencia,
-    equivalencias, papel, letra, fontkit }) {
+    equivalencias, papel, letra, fontkit, periodo }) {
     if (!registros.length) throw new Error('No hay personas para imprimir en el Anexo ' + anexo);
     const m = mapa[anexo];
     const doc = await PDFLib.PDFDocument.create();
@@ -975,14 +1013,22 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       });
       paginas[i].forEach((registro, j) => {
         const fila = filaPersona(registro, {
-          anexo, referencia, equivalencias, clavesVacunas,
+          anexo, referencia, equivalencias, clavesVacunas, periodo,
         });
         avisos.push(...fila.avisos);
         const bloque = m.bloques[j];
-        Object.keys(fila.campos).forEach(k => escribir(pagina, bloque.campos[k], fila.campos[k]));
+        Object.keys(fila.campos).forEach(k => {
+          const caja = bloque.campos[k];
+          if (Array.isArray(caja)) {  // claves: un dígito por cajita
+            repartirClave(texto(fila.campos[k]), caja).forEach((parte, n) =>
+              // Dígitos siempre derechos y del mismo tamaño, aunque la celda del formato tenga texto girado.
+              escribir(pagina, { ...caja[n], rot: 0, fmax: caja[0].fmax }, parte, { vert: 'centro', alin: 'centro' }));
+          } else escribir(pagina, caja, fila.campos[k]);
+        });
         Object.keys(fila.vacunas).forEach(clave => {
           const partes = fila.vacunas[clave];
-          Object.keys(partes).forEach(p => escribir(pagina, bloque.vacunas[clave][p], partes[p]));
+          const color = fila.colores[clave];
+          Object.keys(partes).forEach(p => escribir(pagina, bloque.vacunas[clave][p], partes[p], color ? { rgb: color.rgb } : undefined));
         });
       });
     }
@@ -1009,7 +1055,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     return final;
   }
 
-  return { CAMPOS, filaPersona, ajustarTexto, llenarAnexo };
+  return { CAMPOS, COLORES_MES, colorDelMes, filaPersona, ajustarTexto, llenarAnexo };
 });
 
 /* Estudio epidemiológico de ESAVI: los 259 campos de la máscara DGE 2026 (hoja Registro → Base de Datos).
@@ -2185,6 +2231,120 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
 </script>
 
 <script>
+// Solo IDs opacos y estado en sessionStorage; nunca cargas nominales ni credenciales.
+(function () {
+  const memoria = Object.create(null);
+  const enviando = Object.create(null);
+  const prefijo = 'censia.solicitud.';
+  function leer(canal) {
+    if (!(canal in memoria)) {
+      try {
+        const s = JSON.parse(sessionStorage.getItem(prefijo + canal) || 'null');
+        memoria[canal] = s && /^[a-f0-9-]{36}$/i.test(s.requestId) ? s : null;
+        // Tras recargar no sabemos si la ejecución original continúa en el servidor.
+        if (memoria[canal] && memoria[canal].estado === 'EN_CURSO') {
+          persistir(canal, Object.assign({}, memoria[canal], { estado: 'INCIERTA' }));
+        }
+      } catch (e) { memoria[canal] = null; }
+    }
+    return memoria[canal];
+  }
+  function persistir(canal, s) {
+    memoria[canal] = s;
+    try {
+      if (s) sessionStorage.setItem(prefijo + canal, JSON.stringify(s));
+      else sessionStorage.removeItem(prefijo + canal);
+    } catch (e) { /* sin almacenamiento: estable mientras permanezca abierta la pantalla */ }
+  }
+  function uuid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+    const h = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
+  }
+  function estado(canal, valor) {
+    const s = leer(canal);
+    if (s && valor) persistir(canal, Object.assign({}, s, { estado: valor }));
+    return s ? (valor || s.estado || (s.confirmada ? 'CONFIRMADA' : 'PENDIENTE')) : 'NUEVA';
+  }
+  function conPlazo(promesa, ms) {
+    let timer;
+    return Promise.race([promesa, new Promise((_, rechazar) => {
+      timer = setTimeout(() => rechazar(new Error('Tiempo de espera agotado')), ms);
+    })]).finally(() => clearTimeout(timer));
+  }
+  window.SolicitudesCENSIA = {
+    nueva(canal) { if (enviando[canal] || ['EN_CURSO', 'INCIERTA'].includes(estado(canal))) return false; persistir(canal, null); return true; },
+    estado,
+    iniciar(canal) { if (!enviando[canal] && leer(canal) && leer(canal).confirmada) persistir(canal, null); },
+    datos(canal, carga) {
+      let s = leer(canal);
+      if (!s) { s = { requestId: uuid(), confirmada: false }; persistir(canal, s); }
+      return Object.assign({}, carga, { requestId: s.requestId });
+    },
+    confirmar(canal, requestId) {
+      const s = leer(canal);
+      if (s && (!requestId || s.requestId === requestId)) persistir(canal, { requestId: s.requestId, confirmada: true, estado: 'CONFIRMADA' });
+    },
+    async consultar(canal, llamar, plazoMs = 30000) {
+      const s = leer(canal);
+      if (!s) return { estado: 'NUEVA' };
+      const r = await conPlazo(Promise.resolve().then(() => llamar('solicitudEstado', s.requestId)), plazoMs);
+      if (r.estado === 'CONFIRMADA') this.confirmar(canal, s.requestId);
+      return r;
+    },
+    async enviar(canal, fn, args, llamar, plazoMs = 30000) {
+      if (enviando[canal]) throw new Error('Hay un envío en curso. Espere la confirmación.');
+      if (!['crearRegistro', 'aplicacionRegistrar', 'previaRegistrar'].includes(fn)) throw new Error('Operación sin contrato de idempotencia');
+      const carga = this.datos(canal, args[args.length - 1]);
+      const pedido = args.slice(); pedido[pedido.length - 1] = carga;
+      enviando[canal] = true;
+      estado(canal, 'EN_CURSO');
+      try {
+        const r = await conPlazo(Promise.resolve().then(() => llamar(fn, ...pedido)), plazoMs);
+        this.confirmar(canal, carga.requestId);
+        return r;
+      } catch (e) {
+        const mensaje = (e && e.message) || '';
+        if (/IDEMPOTENCIA: CONFLICTO/.test(mensaje)) {
+          estado(canal, 'CONFLICTO');
+          throw new Error('Este envío ya tiene otros datos. Revise el registro original antes de iniciar otro.');
+        }
+        if (/IDEMPOTENCIA: RECHAZADA/.test(mensaje)) {
+          estado(canal, 'RECHAZADA');
+          throw new Error('El servidor rechazó este envío: ' + mensaje.replace(/^.*IDEMPOTENCIA: RECHAZADA:\s*/, ''));
+        }
+        // No volver a escribir automáticamente. Solo consultar la evidencia durable.
+        let consulta;
+        try {
+          consulta = await conPlazo(Promise.resolve().then(() => llamar('solicitudEstado', carga.requestId, {
+            operacion: fn, folio: fn === 'crearRegistro' ? '' : pedido[0], datos: carga
+          })), plazoMs);
+        } catch (falloConsulta) {
+          if (/IDEMPOTENCIA: CONFLICTO/.test((falloConsulta && falloConsulta.message) || '')) {
+            estado(canal, 'CONFLICTO');
+            throw new Error('Este envío ya tiene otros datos. Revise el registro original antes de iniciar otro.');
+          }
+          // Conservar incertidumbre ante errores de red, sesión o almacenamiento.
+        }
+        if (consulta && consulta.estado === 'CONFIRMADA') {
+          this.confirmar(canal, carga.requestId);
+          return consulta.resultado;
+        }
+        estado(canal, 'INCIERTA');
+        const detalle = consulta && consulta.estado === 'PENDIENTE'
+          ? 'El servidor recibió el envío y aún debe completarlo. '
+          : consulta && consulta.estado === 'NO_ENCONTRADA'
+            ? 'Aún no se encontró el envío; podría seguir llegando al servidor. ' : '';
+        throw new Error('No se pudo confirmar el guardado. ' + detalle + 'Reintente el mismo envío sin cambiar sus datos; se conservará su identificador.');
+      } finally { enviando[canal] = false; }
+    }
+  };
+})();
+</script>
+
+<script>
 const $ = (s, r = document) => r.querySelector(s);
 const frm = $('#frm');
 let CAT = {}, editando = null, anexoActual = null;
@@ -2197,11 +2357,11 @@ const CB = {}; // campos con filtrado y cascada
 /* ---------- Sesión (servidor: Acceso.js; puerta única: Api.js) ---------- */
 const CLAVE_SESION = 'censia.sesion';
 let SESION = null;
-try { SESION = JSON.parse(localStorage.getItem(CLAVE_SESION) || 'null'); } catch (e) { SESION = null; }
+// La ficha vive solo en memoria. Retirar la persistencia heredada sin leerla.
+try { localStorage.removeItem(CLAVE_SESION); } catch (e) { /* sin almacenamiento */ }
 
 function guardarSesion(s) {
   SESION = s;
-  try { s ? localStorage.setItem(CLAVE_SESION, JSON.stringify(s)) : localStorage.removeItem(CLAVE_SESION); } catch (e) { /* sin almacenamiento */ }
 }
 
 const llamar = (fn, ...args) => {
@@ -2228,6 +2388,36 @@ const llamar = (fn, ...args) => {
   });
 };
 window.addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.sesion) ev.preventDefault(); });
+
+/** Un envío por clic; el ID se conserva incluso si falla la respuesta o la lectura posterior. */
+async function llamarGuardado(canal, fn, ...args) {
+  return SolicitudesCENSIA.enviar(canal, fn, args, (operacion, ...parametros) => {
+    // En modo abierto el reintento sigue disponible; solo la consulta explícita pide ingreso.
+    if (operacion === 'solicitudEstado' && !(SESION && SESION.ficha)) throw new Error('Consulta privada requiere ingreso');
+    return llamar(operacion, ...parametros);
+  });
+}
+
+$('#btnConsultarEnvio').addEventListener('click', async () => {
+  const btn = $('#btnConsultarEnvio');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  msg('Consultando confirmación del servidor…');
+  try {
+    const mensajes = [];
+    for (const canal of ['alta', 'dosis']) {
+      const r = await SolicitudesCENSIA.consultar(canal, llamar);
+      const nombre = canal === 'alta' ? 'Registro de persona' : 'Dosis';
+      if (r.estado === 'CONFIRMADA') mensajes.push(nombre + ': guardado confirmado (' + (r.resultado.folio || r.resultado.id) + ').');
+      else if (r.estado === 'PENDIENTE') mensajes.push(nombre + ': recibido y pendiente; reintente el mismo envío sin cambiar sus datos.');
+      else if (r.estado === 'NO_ENCONTRADA') mensajes.push(nombre + ': aún no encontrado; podría seguir llegando. Reintente el mismo envío.');
+    }
+    msg(mensajes.join(' ') || 'No hay un envío reciente en esta pestaña.');
+  } catch (e) {
+    msg('No se pudo consultar el estado. Inicie sesión y vuelva a consultar; conserve el mismo envío.', true);
+  } finally { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+});
 
 function pedirEntrada(aviso) {
   $('#entrada').hidden = false;
@@ -2471,6 +2661,7 @@ async function accionEmbarazo(accion) {
 const anexoDeEdad = edad => (edad === '' || edad == null ? '' : Number(edad) <= 9 ? '1-A' : Number(edad) <= 19 ? '1-B' : '1-C');
 
 async function abrirFormDosis(modo, vacuna, dosis) {
+  SolicitudesCENSIA.iniciar('dosis');
   MODO_DOSIS = modo;
   const caja = $('#expDosis');
   caja.hidden = false;
@@ -2563,11 +2754,15 @@ async function guardarDosis() {
   if (!clues) return msgExp('Seleccione arriba su unidad', true);
   const base = { vacuna: $('#dxVacuna').value, dosis: $('#dxDosis').value, fecha: $('#dxFecha').value, clues };
   const btn = $('#btnGuardarDosis');
+  if (btn.disabled) return;
   btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  msgExp('Guardando dosis; espere la confirmación del servidor…');
   try {
     if (MODO_DOSIS === 'PREVIA') {
       const antecedente = $('#expDosis').dataset.antecedente;
-      await llamar(antecedente ? 'previaActualizar' : 'previaRegistrar', EXP.paciente.folio, Object.assign(base, {
+      const guardarAntecedente = antecedente ? llamar : (...args) => llamarGuardado('dosis', ...args);
+      await guardarAntecedente(antecedente ? 'previaActualizar' : 'previaRegistrar', EXP.paciente.folio, Object.assign(base, {
         id: antecedente || '',
         fuente: $('#dxFuente').value,
         precisionFecha: $('#dxFechaNc').checked ? 'DESCONOCIDA' : 'EXACTA',
@@ -2579,7 +2774,7 @@ async function guardarDosis() {
       const lotes = JSON.parse($('#dxLote').dataset.lotes || '[]');
       const otro = $('#dxLote').value === 'otro';
       const b = otro ? null : lotes[$('#dxLote').value];
-      await llamar('aplicacionRegistrar', EXP.paciente.folio, Object.assign(base, otro
+      await llamarGuardado('dosis', 'aplicacionRegistrar', EXP.paciente.folio, Object.assign(base, otro
         ? { lote: $('#dxLoteOtro').value.trim(), caducidad: $('#dxCaducidad').value, biologico: '', loteManual: true }
         : { lote: b ? b.lote : '', caducidad: b ? b.caducidad : '', biologico: b ? b.biologico : '' },
         { idVacunador: $('#dxVacunador').value, lugarAplicacion: $('#dxLugar').value.trim(),
@@ -2596,6 +2791,7 @@ async function guardarDosis() {
     msgExp(e.message, true);
   } finally {
     btn.disabled = false;
+    btn.removeAttribute('aria-busy');
   }
 }
 
@@ -2666,7 +2862,10 @@ $('#btnOtraPersona').addEventListener('click', () => {
 $('#btnNuevaDosis').addEventListener('click', () => abrirFormDosis('APLICADA'));
 $('#btnNuevaPrevia').addEventListener('click', () => abrirFormDosis('PREVIA'));
 $('#btnEditarPersona').addEventListener('click', () => cargarFormulario(EXP.paciente.folio));
-$('#btnCancelarDosis').addEventListener('click', () => { $('#expDosis').hidden = true; });
+$('#btnCancelarDosis').addEventListener('click', () => {
+  if (!SolicitudesCENSIA.nueva('dosis')) return msgExp('Resuelva el envío pendiente reintentando Guardar con los mismos datos.', true);
+  $('#expDosis').hidden = true;
+});
 $('#btnGuardarDosis').addEventListener('click', guardarDosis);
 $('#dxVacuna').addEventListener('change', () => alCambiarVacunaDosis());
 $('#dxLote').addEventListener('change', alCambiarLoteDosis);
@@ -2802,17 +3001,38 @@ $('#usTabla').addEventListener('click', async e => {
  * (jsdelivr tardaba ~26 s) detenía toda la app, sobre todo en celulares. */
 const LIBRERIAS = { jsqr: 'jsQR', pdflib: 'PDFLib', fontkit: 'fontkit' };
 const cargandoLib = {};
+function cargarScriptRecurso(url, global) {
+  return new Promise((ok, err) => {
+    const script = document.createElement('script');
+    const terminar = error => {
+      clearTimeout(limite);
+      script.onload = script.onerror = null;
+      if (error) { script.remove(); err(error); }
+      else ok(window[global]);
+    };
+    const limite = setTimeout(() => terminar(new Error('Recurso estático no disponible')), 8000);
+    script.onload = () => terminar(window[global] ? null : new Error('Recurso estático inválido'));
+    script.onerror = () => terminar(new Error('No se pudo cargar el recurso estático'));
+    script.src = url;
+    script.async = true;
+    document.head.appendChild(script);
+  });
+}
 function cargarLibreria(nombre) {
   const global = LIBRERIAS[nombre];
   if (window[global]) return Promise.resolve(window[global]);
   if (!cargandoLib[nombre]) {
-    cargandoLib[nombre] = llamar('codigoLibreria', nombre).then(b64 => {
+    const desdeServidor = () => llamar('codigoLibreria', nombre).then(b64 => {
       const s = document.createElement('script');
       s.textContent = new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
       document.head.appendChild(s);
       if (!window[global]) throw new Error('No se pudo cargar ' + nombre);
       return window[global];
-    }).catch(e => { delete cargandoLib[nombre]; throw e; });
+    });
+    const recurso = nombre === 'jsqr' && window.RECURSOS_CENSIA && window.RECURSOS_CENSIA.jsqr;
+    cargandoLib[nombre] = (recurso
+      ? cargarScriptRecurso(recurso, global).catch(desdeServidor)
+      : desdeServidor()).catch(e => { delete cargandoLib[nombre]; throw e; });
   }
   return cargandoLib[nombre];
 }
@@ -2963,7 +3183,7 @@ for (const id of ['impJur', 'impMun', 'impClues']) {
 
 /* ---------- Cascadas (domicilio y unidad) ---------- */
 function actualizarTodo() {
-  if (!CAT.ageb) return;
+  if (!CAT.localidades) return;
   actualizarDom();
   actualizarUni();
   actualizarImp();
@@ -2979,14 +3199,107 @@ function actualizarImp() {
     .map(r => ({ v: r.clues, b: r.unidad })));
 }
 
+/* ---------- Ubicación INEGI: localidad (clave de 9 dígitos) y AGEB (4 caracteres) ---------- */
+// Catálogo del Marco Geoestadístico 2025. La localidad se elige por nombre o por clave; el AGEB se
+// llena solo si la localidad tiene uno y, si tiene varios, la calle (calles INEGI) lo identifica.
+const GEO = { lista: [], porClave: {}, calles: {}, pidiendo: {}, porCalle: null };
+
+function prepararGeo() {
+  const c = CAT.localidades || { entidad: '', filas: [] };
+  const lista = c.filas.map(f => ({ clave: f[0], entidad: c.entidad, municipio: f[1], localidad: f[2], ambito: f[3],
+    agebs: f[4] ? f[4].split(' ') : [] }));
+  const repetidos = {};
+  lista.forEach(l => { const k = l.municipio + '|' + norm(l.localidad); repetidos[k] = (repetidos[k] || 0) + 1; });
+  // Dos localidades con el mismo nombre en un municipio se distinguen con su clave.
+  lista.forEach(l => { l.etiqueta = repetidos[l.municipio + '|' + norm(l.localidad)] > 1 ? `${l.localidad} (${l.clave.slice(5)})` : l.localidad; });
+  GEO.lista = lista;
+  GEO.porClave = Object.fromEntries(lista.map(l => [l.clave, l]));
+}
+
+function localidadSel() {
+  const e = CB.entidad.valor, m = CB.municipio.valor, v = CB.localidad.valor;
+  return v ? GEO.lista.find(l => l.entidad === e && l.municipio === m && l.etiqueta === v) || null : null;
+}
+
+const geoSuelto = t => norm(t).replace(/\([^)]*\)/g, ' ').replace(/[^A-Z0-9]+/g, ' ').trim();
+// "AV. SEMINARIO", "CALLE SEMINARIO" y "SEMINARIO" son la misma calle.
+const calleSuelta = t => geoSuelto(t).replace(/^(AVENIDA|AV|CALLE|C|CERRADA|CDA|PRIVADA|PRIV|PROLONGACION|PROL|CALZADA|CALZ|BOULEVARD|BLVD|ANDADOR|AND|CALLEJON|CJON|RETORNO|RET|CAMINO|CAM|CARRETERA|CARR)\s+/, '');
+
+/** Localidad del municipio elegido que corresponde a una colonia (o lista de colonias) del CP. */
+function localidadPorNombre(nombres) {
+  const e = CB.entidad.valor, m = CB.municipio.valor;
+  const locs = GEO.lista.filter(l => l.entidad === e && l.municipio === m);
+  const halladas = new Set();
+  nombres.forEach(n => {
+    const s = geoSuelto(n);
+    if (!s) return;
+    let c = locs.filter(l => geoSuelto(l.localidad) === s);
+    if (!c.length) c = locs.filter(l => { const t = geoSuelto(l.localidad); return t.length > 4 && (s.includes(t) || t.includes(s)); });
+    if (c.length === 1) halladas.add(c[0]);
+  });
+  return halladas.size === 1 ? [...halladas][0] : null;
+}
+
 function actualizarDom() {
-  const A = CAT.ageb;
-  const e = CB.entidad.valor, m = CB.municipio.valor, l = CB.localidad.valor;
+  const A = GEO.lista;
+  const e = CB.entidad.valor, m = CB.municipio.valor;
   CB.entidad.opts(uniq(A, 'entidad'));
   CB.municipio.opts(uniq(A.filter(r => r.entidad === e), 'municipio'));
-  CB.localidad.opts(uniq(A.filter(r => r.entidad === e && r.municipio === m), 'localidad'));
-  CB.ageb.opts(uniq(A.filter(r => r.entidad === e && r.municipio === m && r.localidad === l), 'ageb'));
+  CB.localidad.opts(A.filter(r => r.entidad === e && r.municipio === m)
+    .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta, 'es'))
+    .map(l => ({ v: l.etiqueta, b: l.clave.slice(5) + ' · ' + l.ambito, k: l.clave })));
+  const l = localidadSel();
+  if (!l || (GEO.porCalle && GEO.porCalle.clave !== l.clave)) GEO.porCalle = null;
+  const agebs = !l ? [] : GEO.porCalle ? GEO.porCalle.agebs : l.agebs;
+  CB.ageb.opts(agebs.map(a => ({ v: a })));
+  cargarCalles(l);
+  ayudaGeo(l);
 }
+
+function ayudaGeo(l) {
+  const el = $('#geoAyuda');
+  if (!l) { el.textContent = CB.municipio.valor ? 'Elija la localidad INEGI (por nombre o por su clave).' : ''; return; }
+  const base = `Clave de localidad ${l.clave} (entidad ${l.clave.slice(0, 2)} · municipio ${l.clave.slice(2, 5)} · localidad ${l.clave.slice(5)})`;
+  if (l.agebs.length <= 1) { el.textContent = base + (l.agebs.length ? ` · AGEB ${l.agebs[0]} (único).` : '.'); return; }
+  if (CB.ageb.valor) { el.textContent = base + ` · AGEB ${CB.ageb.valor}.`; return; }
+  if (GEO.porCalle) { el.textContent = base + ` · La calle pasa por ${GEO.porCalle.agebs.length} AGEB: elija uno.`; return; }
+  el.textContent = base + ` · Tiene ${l.agebs.length} AGEB: escriba la calle para identificarlo.`;
+}
+
+/** Calles INEGI de la localidad (solo si tiene varios AGEB); se piden una vez. */
+function cargarCalles(l) {
+  const lista = $('#listaCalles');
+  if (!l || l.agebs.length < 2) { lista.innerHTML = ''; lista.dataset.clave = ''; return; }
+  if (lista.dataset.clave === l.clave) return;
+  const pintar = calles => {
+    if (localidadSel() !== l) return;
+    lista.dataset.clave = l.clave;
+    lista.innerHTML = calles.map(c => `<option value="${esc(c.calle.toUpperCase())}">`).join('');
+    aplicarCalle();
+  };
+  if (GEO.calles[l.clave]) return pintar(GEO.calles[l.clave]);
+  if (GEO.pidiendo[l.clave]) return;
+  GEO.pidiendo[l.clave] = true;
+  llamar('buscarCalles', l.clave)
+    .then(r => { GEO.calles[l.clave] = r || []; pintar(GEO.calles[l.clave]); })
+    .catch(() => {})
+    .finally(() => { delete GEO.pidiendo[l.clave]; });
+}
+
+/** Con la calle escrita se identifica el AGEB (o se reducen las opciones a las que cruza). */
+function aplicarCalle(evento) {
+  const l = localidadSel();
+  const calles = l && GEO.calles[l.clave];
+  if (!calles) return;
+  const c = calleSuelta(frm.calle.value);
+  const hallada = c ? calles.find(x => calleSuelta(x.calle) === c) : null;
+  GEO.porCalle = hallada ? { clave: l.clave, agebs: hallada.agebs } : null;
+  // Al cambiar la calle a mano, el AGEB anterior se vuelve a elegir (al abrir un registro se respeta).
+  if (evento && hallada && hallada.agebs.length > 1) CB.ageb.fijar('', true);
+  CB.ageb.opts((GEO.porCalle ? GEO.porCalle.agebs : l.agebs).map(a => ({ v: a })));
+  ayudaGeo(l);
+}
+['input', 'change'].forEach(ev => frm.calle.addEventListener(ev, aplicarCalle));
 
 const CLAVE_UNIDAD = 'censia.unidad';
 function guardarUnidadLocal(clues) { try { localStorage.setItem(CLAVE_UNIDAD, clues); } catch (e) { /* sin almacenamiento */ } }
@@ -3293,8 +3606,10 @@ function leerForm() {
   d.indigena = frm.indigena.checked ? 'SI' : 'NO';
   d.nombrePendiente = frm.nombrePendiente.checked ? 'SI' : 'NO';
   if (d.nombrePendiente === 'SI' && !d.curp) d.curp = 'SIN CURP';
-  d.localidad = frm.dataset.coloniaOriginal === d.colonia && frm.dataset.localidadOriginal
-    ? frm.dataset.localidadOriginal : d.colonia;
+  const loc = localidadSel();
+  // Sin localidad del catálogo se conserva la capturada antes (aviso en pantalla) hasta que la elijan.
+  d.localidad = loc ? loc.localidad : (frm.dataset.localidadCapturada || '');
+  d.cveLocalidad = loc ? loc.clave : '';
   return d;
 }
 
@@ -3343,12 +3658,14 @@ async function guardar(ev) {
   // Las dosis se registran desde el expediente (cada una con su unidad y vacunador).
 
   const btn = frm.querySelector('button[type=submit]');
+  if (btn.disabled) return false;
   btn.disabled = true;
   btn.setAttribute('aria-busy', 'true');
+  msg('Guardando; espere la confirmación del servidor…');
   try {
     const r = editando
       ? await llamar('actualizarRegistro', editando, d)
-      : await llamar('crearRegistro', d);
+      : await llamarGuardado('alta', 'crearRegistro', d);
     msg((editando ? 'Datos actualizados y confirmados: ' : 'Persona registrada con expediente ') + r.folio);
     await abrirExpediente(r.folio);
   } catch (e) {
@@ -3361,6 +3678,7 @@ async function guardar(ev) {
 }
 
 function nuevo(conservarMensaje = false) {
+  if (!SolicitudesCENSIA.nueva('alta')) return msg('Resuelva el envío pendiente reintentando Guardar con los mismos datos.', true);
   ++busquedaSecuencia;
   ++expedienteSecuencia;
   editando = null;
@@ -3371,9 +3689,11 @@ function nuevo(conservarMensaje = false) {
   clearTimeout(scanTimer);
   cerrarCamara();
   frm.reset();
-  delete frm.dataset.coloniaOriginal;
-  delete frm.dataset.localidadOriginal;
+  delete frm.dataset.localidadCapturada;
   $('#localidadHistorica').textContent = '';
+  GEO.porCalle = null;
+  $('#listaCalles').innerHTML = '';
+  $('#listaCalles').dataset.clave = '';
   frm.nombre.required = true;
   $('#fechaAplicacion').value = fechaAplic || hoyLocalISO();
   $('#cpMsg').textContent = '';
@@ -3421,10 +3741,10 @@ async function cargarFormulario(folio) {
     if (el.type === 'checkbox') el.checked = v === 'SI';
     else el.value = v;
   });
-  frm.dataset.coloniaOriginal = registro.colonia || '';
-  frm.dataset.localidadOriginal = registro.localidad || '';
-  if (registro.localidad && registro.colonia && norm(registro.localidad) !== norm(registro.colonia)) {
-    $('#localidadHistorica').textContent = 'Localidad histórica: ' + registro.localidad + '. Se conserva mientras no cambie la colonia.';
+  if (registro.cveLocalidad && GEO.porClave[registro.cveLocalidad]) CB.localidad.fijar(GEO.porClave[registro.cveLocalidad].etiqueta, true);
+  if (registro.localidadCapturada) {
+    frm.dataset.localidadCapturada = registro.localidadCapturada;
+    $('#localidadHistorica').textContent = 'Capturada antes: ' + registro.localidadCapturada + ' (no está en el catálogo INEGI). Elija la localidad.';
   }
   frm.nombre.required = !frm.nombrePendiente.checked;
   $('#tituloForm').textContent = 'Datos de ' + folio + (registro.estadoRegistro === 'POR CONFIRMAR' ? ' (por confirmar)' : '');
@@ -3622,7 +3942,7 @@ async function imprimirAnexo() {
     const fondo = bytes(rec.fondo);
     const r = await LlenadoCENSIA.llenarAnexo({
       PDFLib, mapa: rec.mapa, fondo, anexo,
-      registros: datos.registros, encabezado: datos.encabezado, referencia: new Date(),
+      registros: datos.registros, encabezado: datos.encabezado, referencia: new Date(), periodo: { desde, hasta },
       equivalencias: (registro, v) => EquivalenciasCENSIA.claveFormato(anexo, registro, v),
       papel: $('#impPapel').value,
       letra: bytes(rec.letra), fontkit: window.fontkit  // Noto Sans, como el formato 2026
@@ -4285,14 +4605,14 @@ async function alCambiarCP() {
       m.textContent = 'CP no encontrado: capture el domicilio a mano';
       return;
     }
-    const ent = CapturaCENSIA.emparejarLugar(r.estado, uniq(CAT.ageb, 'entidad').map(o => o.v));
+    const ent = CapturaCENSIA.emparejarLugar(r.estado, uniq(GEO.lista, 'entidad').map(o => o.v));
     CB.entidad.fijar(ent || '', true);
     CB.municipio.fijar('', true);
     CB.localidad.fijar('', true);
     CB.ageb.fijar('', true);
     actualizarDom();
     const mun = CapturaCENSIA.emparejarLugar(r.municipio,
-      uniq(CAT.ageb.filter(x => x.entidad === CB.entidad.valor), 'municipio').map(o => o.v));
+      uniq(GEO.lista.filter(x => x.entidad === CB.entidad.valor), 'municipio').map(o => o.v));
     CB.municipio.fijar(mun || '', true);
     actualizarDom();
     const colonias = [...new Set(r.colonias.map(c => c.colonia.toUpperCase()))];
@@ -4300,7 +4620,10 @@ async function alCambiarCP() {
     frm.colonia.value = colonias.length === 1 ? colonias[0] : '';
     m.className = 'ayuda ok';
     m.textContent = `✓ ${r.municipio}, ${r.estado} · ${colonias.length} colonia(s)` + (!ent || !mun ? ' · Seleccione entidad/municipio del catálogo manualmente' : '');
-    CB.localidad.fijar(frm.colonia.value, true);
+    // Localidad sugerida por las colonias del CP (si apuntan a una sola); si no, se elige.
+    const sugerida = localidadPorNombre(frm.colonia.value ? [frm.colonia.value] : colonias);
+    if (sugerida) CB.localidad.fijar(sugerida.etiqueta, true);
+    actualizarDom();
     frm.colonia.focus();
   } catch (e) {
     if (mio === cpSeq) {
@@ -4310,9 +4633,10 @@ async function alCambiarCP() {
   }
 }
 frm.cp.addEventListener('input', alCambiarCP);
-frm.colonia.addEventListener('input', () => {
-  CB.localidad.fijar(frm.colonia.value.trim(), true);
-  $('#localidadHistorica').textContent = '';
+frm.colonia.addEventListener('change', () => {
+  if (CB.localidad.valor) return;
+  const sugerida = localidadPorNombre([frm.colonia.value]);
+  if (sugerida) { CB.localidad.fijar(sugerida.etiqueta, true); actualizarDom(); }
 });
 frm.nombrePendiente.addEventListener('change', () => {
   frm.nombre.required = !frm.nombrePendiente.checked;
@@ -4381,13 +4705,26 @@ function pintarLogos(logos) {
     return img;
   }).filter(Boolean);
   if (imagenes.length) banner.replaceChildren(...imagenes);
+  return imagenes.length;
 }
-try { pintarLogos(JSON.parse($('#logosOficiales').textContent)); } catch (e) { /* recurso institucional */ }
-// Los logos de Drive tienen prioridad si vuelven a estar disponibles.
-(async () => {
+async function cargarLogos() {
+  // El recurso incluido evita una petición y hasta ocho accesos a Drive.
+  try {
+    const incluidos = JSON.parse($('#logosOficiales').textContent);
+    if (pintarLogos(incluidos)) {
+      const visibles = await Promise.all([...$('#banner').querySelectorAll('img')].map(img =>
+        new Promise(ok => {
+          if (img.complete) return ok(img.naturalWidth > 0);
+          img.onload = () => ok(true);
+          img.onerror = () => ok(false);
+        })));
+      if (visibles.every(Boolean)) return;
+    }
+  } catch (e) { /* recurso ausente o inválido: usar la ruta original */ }
   try { const logos = await llamar('getLogos'); if (logos.length) pintarLogos(logos); }
-  catch (e) { /* conservar el encabezado oficial incluido */ }
-})();
+  catch (e) { /* conservar el encabezado incluido si Drive no está disponible */ }
+}
+cargarLogos();
 
 // Mayúsculas en todos los campos de texto y validación de CURP al cambiar datos clave
 frm.addEventListener('input', e => {
@@ -4405,16 +4742,13 @@ frm.embarazada.addEventListener('change', refrescarPersona);
 $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') buscar(); });
 
 async function arrancar() {
-  if (!SESION) {
-    // Acceso abierto (Acceso.js): sin usuario ni clave; la sesión no se guarda.
-    try {
-      const m = await llamar('modoAcceso');
-      if (m.abierto) SESION = Object.assign({ ficha: '' }, m.sesion);
-    } catch (e) { /* servidor sin modo abierto */ }
-  }
-  if (!SESION) return pedirEntrada();
   try {
-    CAT = await llamar('getCatalogos');
+    const inicio = await llamar('inicioAplicacion');
+    if (!inicio.sesion) return pedirEntrada();
+    // El modo abierto sigue sin persistirse; los permisos llegan del servidor.
+    SESION = Object.assign({ ficha: SESION ? SESION.ficha : '' }, inicio.sesion);
+    CAT = inicio.catalogos;
+    prepararGeo();
     $('#selEstatus').innerHTML = CAT.estatus.map(s => `<option>${s}</option>`).join('');
     $('#fechaAplicacion').value = hoyLocalISO();
     const guardada = unidadLocal();

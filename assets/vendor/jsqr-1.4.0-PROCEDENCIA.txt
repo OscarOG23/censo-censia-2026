@@ -1,0 +1,5 @@
+jsQR 1.4.0 — https://github.com/cozmo/jsQR
+Autores declarados: Cosmo Wolfe y Jefff Nelson. Licencia Apache-2.0 adjunta.
+Copia sin modificaciones de jsqr/dist/jsQR.js del paquete local instalado.
+El paquete instalado no incluye un archivo NOTICE.
+SHA-256: bc40c8a15196236b2314db0856f72ca0b49980cd5413b8c852a7349f5fee0859
