@@ -207,7 +207,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
               <option>OTRA</option><option>NINGUNA</option>
             </select>
           </div>
-          <div class="campo"><label><input type="checkbox" name="indigena"> Población indígena o afromexicana</label></div>
+          <div class="campo"><label><input type="checkbox" name="puebloIndigena" value="SI"> Población indígena</label>
+            <label><input type="checkbox" name="afromexicano" value="SI"> Población afromexicana</label>
+            <span id="indigenaAntes" class="hint"></span></div>
           <div class="campo">Estatus migratorio
             <select name="estatusMigratorio"><option value="">—</option><option>REGULAR</option><option>IRREGULAR</option></select>
           </div>
@@ -454,6 +456,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       <div class="campo">Primer día del concentrado invernal (hasta 7 días) <input type="date" id="campDesde" min="2026-10-12" max="2027-04-02"></div>
       <p class="hint">Genera una copia del formato nacional aprobado, sin cambiar tamaño, colores ni columnas. Los antecedentes no cuentan como aplicaciones; los casos sin clasificación quedan en el reporte de calidad aparte.</p>
       <button class="btn sec" type="button" id="btnCampana">Generar Excel oficial de campaña</button>
+      <hr>
+      <div class="campo">Mes del informe SIS <input type="month" id="sisMes"></div>
+      <p class="hint">Informe SIS · hoja 8 "Aplicación de biológicos" (máscara 2026): cuenta las dosis aplicadas en la unidad seleccionada durante el mes,
+        con indígenas, afromexicanos y migrantes, y genera el CSV para revisión y carga. Las dosis que no encajan en el formato se listan para corregirlas antes de entregar.</p>
+      <button class="btn sec" type="button" id="btnSis" onclick="informeSis()">Informe SIS de biológicos</button>
+      <div id="sisResultado" hidden></div>
       <div id="impMsg" class="msg" role="status" aria-live="polite"></div>
       <ul id="impAvisos" class="hint"></ul>
       <div id="impConteo" class="tabla-wrap" hidden></div>
@@ -3605,7 +3613,10 @@ function leerForm() {
   const d = {};
   new FormData(frm).forEach((v, k) => { d[k] = String(v).trim(); });
   Object.entries(CB).forEach(([k, c]) => d[k] = c.valor);
-  d.indigena = frm.indigena.checked ? 'SI' : 'NO';
+  d.puebloIndigena = frm.puebloIndigena.checked ? 'SI' : 'NO';
+  d.afromexicano = frm.afromexicano.checked ? 'SI' : 'NO';
+  // Registro anterior "indígena o afromexicana" sin desglose: se conserva hasta que indiquen cuál.
+  d.indigena = d.puebloIndigena === 'SI' || d.afromexicano === 'SI' || frm.dataset.indigenaAntes === 'SI' ? 'SI' : 'NO';
   d.nombrePendiente = frm.nombrePendiente.checked ? 'SI' : 'NO';
   if (d.nombrePendiente === 'SI' && !d.curp) d.curp = 'SIN CURP';
   const loc = localidadSel();
@@ -3693,6 +3704,8 @@ function nuevo(conservarMensaje = false) {
   frm.reset();
   delete frm.dataset.localidadCapturada;
   $('#localidadHistorica').textContent = '';
+  delete frm.dataset.indigenaAntes;
+  $('#indigenaAntes').textContent = '';
   GEO.porCalle = null;
   $('#listaCalles').innerHTML = '';
   $('#listaCalles').dataset.clave = '';
@@ -3744,6 +3757,10 @@ async function cargarFormulario(folio) {
     else el.value = v;
   });
   if (registro.cveLocalidad && GEO.porClave[registro.cveLocalidad]) CB.localidad.fijar(GEO.porClave[registro.cveLocalidad].etiqueta, true);
+  if (registro.indigena === 'SI' && registro.puebloIndigena !== 'SI' && registro.afromexicano !== 'SI') {
+    frm.dataset.indigenaAntes = 'SI';
+    $('#indigenaAntes').textContent = 'Registrada antes como indígena o afromexicana: marque cuál (el SIS los cuenta por separado).';
+  }
   if (registro.localidadCapturada) {
     frm.dataset.localidadCapturada = registro.localidadCapturada;
     $('#localidadHistorica').textContent = 'Capturada antes: ' + registro.localidadCapturada + ' (no está en el catálogo INEGI). Elija la localidad.';
@@ -3900,6 +3917,32 @@ $('#btnCampana').addEventListener('click', async () => {
     r.calidad.avisos.forEach(a => { const li = document.createElement('li'); li.textContent = a.motivo; $('#impAvisos').appendChild(li); });
   } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
 });
+
+/** Informe SIS (hoja 8) del mes: tabla para revisar, pendientes y CSV para revisión y carga. */
+async function informeSis() {
+  const clues = CBI.impClues.valor, mes = $('#sisMes').value;
+  if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
+  if (!mes) return msgImp('Indique el mes del informe SIS', true);
+  const btn = $('#btnSis'), caja = $('#sisResultado');
+  btn.disabled = true;
+  msgImp('Calculando informe SIS…');
+  try {
+    const r = await llamar('informeSisBiologicos', { clues, mes });
+    const con = r.filas.filter(f => f.total);
+    caja.hidden = false;
+    caja.innerHTML = `<p class="hint"><b>${r.contadas}</b> de ${r.total} dosis aplicadas en ${esc(mes)} quedaron en el informe.` +
+      (r.pendientes.length ? ` <b>${r.pendientes.length}</b> por revisar.` : '') + `</p>` +
+      `<button class="btn" type="button" id="btnSisCsv">Descargar CSV para el SIS</button>` +
+      `<div class="tabla-wrap"><table><thead><tr><th>Vacuna</th><th>Grupo / dosis</th><th>Clave</th><th>Total</th><th>Afromex.</th><th>Indígenas</th><th>Migrantes</th></tr></thead><tbody>` +
+      (con.length ? con.map(f => `<tr><td>${esc(f.vacuna)}</td><td>${esc(f.grupo)}</td><td>${esc(f.clave)}</td><td><b>${f.total}</b></td><td>${f.afro}</td><td>${f.indigena}</td><td>${f.migrante}</td></tr>`).join('')
+        : '<tr><td colspan="7">Sin dosis en el informe.</td></tr>') + `</tbody></table></div>` +
+      (r.pendientes.length ? `<p class="hint"><b>Por revisar</b> (no se cuentan hasta corregirlas):</p><ul class="hint">` +
+        r.pendientes.map(p => `<li>${esc(p.folio)} · ${esc(p.vacuna)} ${esc(p.dosis)} (${esc(p.fecha)}): ${esc(p.motivo)}</li>`).join('') + '</ul>' : '') +
+      (r.sinDesglose.length ? `<p class="hint">${r.sinDesglose.length} dosis de personas registradas como "indígena o afromexicana" sin indicar cuál: no se cuentan en esas columnas hasta corregir su registro.</p>` : '');
+    $('#btnSisCsv').onclick = () => descargarArchivo(r.csv, `SIS_BIOLOGICOS_${clues}_${mes.replace('-', '')}.csv`, 'text/csv');
+    msgImp('Informe SIS listo: revise los pendientes antes de entregar el CSV.');
+  } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
+}
 
 /** Dosis aplicadas en la unidad en el periodo (sin previas), por vacuna y dosis. */
 async function contarDosisAplicadas() {

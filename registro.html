@@ -91,7 +91,8 @@
       <label class="campo">Teléfono celular (10 dígitos) <input type="tel" name="telefono" inputmode="numeric" maxlength="10" autocomplete="tel-national"></label>
       <label class="campo">Servicio de salud que tiene
         <select name="derechohabiencia"><option>IMSS</option><option>ISSSTE</option><option selected>IMSS-BIENESTAR</option><option>OTRA</option><option>NINGUNA</option></select></label>
-      <label class="op"><input type="checkbox" id="indigena"> Se reconoce como indígena o afromexicano(a)</label>
+      <label class="op"><input type="checkbox" id="puebloIndigena"> Se reconoce como indígena</label>
+      <label class="op"><input type="checkbox" id="afromexicano"> Se reconoce como afromexicano(a)</label>
     </div>
     <div class="tarjeta oculto" id="tutor">
       <h2>Mamá, papá o tutor (menor de 18 años)</h2>
@@ -499,7 +500,8 @@ $('#f').addEventListener('submit', async ev => {
   const datos = {};
   new FormData($('#f')).forEach((v, k) => { datos[k] = String(v).trim(); });
   Object.assign(datos, {
-    indigena: $('#indigena').checked ? 'SI' : 'NO', embarazada: $('#embarazada').checked ? 'SI' : 'NO',
+    puebloIndigena: $('#puebloIndigena').checked ? 'SI' : 'NO', afromexicano: $('#afromexicano').checked ? 'SI' : 'NO',
+    indigena: $('#puebloIndigena').checked || $('#afromexicano').checked ? 'SI' : 'NO', embarazada: $('#embarazada').checked ? 'SI' : 'NO',
     seguimientoWA: $('#whatsapp').checked ? 'SI' : 'NO', privacidad: $('#privacidad').checked,
     curp: $('#sinCurp').checked ? 'SIN CURP' : datos.curp,
     nombrePendiente: $('#nombrePendiente').checked ? 'SI' : 'NO', localidad: datos.colonia || '', solicitud: solicitudPublica
