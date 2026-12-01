@@ -3221,7 +3221,9 @@ function localidadSel() {
   return v ? GEO.lista.find(l => l.entidad === e && l.municipio === m && l.etiqueta === v) || null : null;
 }
 
-const geoSuelto = t => norm(t).replace(/\([^)]*\)/g, ' ').replace(/[^A-Z0-9]+/g, ' ').trim();
+// Sin artículos ni preposiciones: "GRANJAS ARENAL" = "Granjas el Arenal"
+const geoSuelto = t => norm(t).replace(/\([^)]*\)/g, ' ').replace(/[^A-Z0-9]+/g, ' ')
+  .split(' ').filter(p => p && !/^(EL|LA|LOS|LAS|DE|DEL|Y)$/.test(p)).join(' ');
 // "AV. SEMINARIO", "CALLE SEMINARIO" y "SEMINARIO" son la misma calle.
 const calleSuelta = t => geoSuelto(t).replace(/^(AVENIDA|AV|CALLE|C|CERRADA|CDA|PRIVADA|PRIV|PROLONGACION|PROL|CALZADA|CALZ|BOULEVARD|BLVD|ANDADOR|AND|CALLEJON|CJON|RETORNO|RET|CAMINO|CAM|CARRETERA|CARR)\s+/, '');
 
