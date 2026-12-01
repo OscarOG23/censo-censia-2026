@@ -146,7 +146,8 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
             <div class="campo dx-previa">Lote de esa dosis (opcional) <input id="dxLoteP" autocomplete="off"><label class="hint"><input type="checkbox" id="dxLotePNc"> No consta</label></div>
             <div class="campo dx-previa">Caducidad de esa dosis (opcional) <input type="date" id="dxCadP"><label class="hint"><input type="checkbox" id="dxCadPNc"> No consta</label></div>
             <div class="campo dx-aplicada" id="dxProductoCampo" hidden>Presentación COVID <select id="dxProducto"><option value="">Seleccione…</option></select></div>
-            <div class="campo dx-aplicada">Lugar o jornada (si corresponde) <input id="dxLugar" placeholder="Sede de aplicación"></div>
+            <div class="campo dx-aplicada">Dónde se aplicó <select id="dxDonde"><option value="">En la unidad</option><option value="FUERA">Fuera de la unidad (casa a casa, brigada, escuela…)</option></select></div>
+            <div class="campo dx-aplicada">Sede o jornada (si corresponde) <input id="dxLugar" placeholder="Sede de aplicación"></div>
           </div>
           <div id="dxRiesgo" hidden>
             <div class="campo">¿Tiene comorbilidades? <select id="dxTieneComorbilidades"><option value="">Seleccione…</option><option value="SI">Sí</option><option value="NO">No</option><option value="NO SABE">No sabe</option></select></div>
@@ -2699,6 +2700,7 @@ async function abrirFormDosis(modo, vacuna, dosis) {
   $('#dxFechaNc').checked = false;
   $('#dxLugarP').value = '';
   $('#dxLugar').value = '';
+  $('#dxDonde').value = '';
   $('#dxTieneComorbilidades').value = '';
   $('#dxPersonalSalud').checked = false;
   $('#dxGrupoReporte').innerHTML = '<option value="">Clasificación automática si es inequívoca</option>' +
@@ -2785,7 +2787,9 @@ async function guardarDosis() {
       await llamarGuardado('dosis', 'aplicacionRegistrar', EXP.paciente.folio, Object.assign(base, otro
         ? { lote: $('#dxLoteOtro').value.trim(), caducidad: $('#dxCaducidad').value, biologico: '', loteManual: true }
         : { lote: b ? b.lote : '', caducidad: b ? b.caducidad : '', biologico: b ? b.biologico : '' },
-        { idVacunador: $('#dxVacunador').value, lugarAplicacion: $('#dxLugar').value.trim(),
+        { idVacunador: $('#dxVacunador').value,
+          lugarAplicacion: $('#dxDonde').value === 'FUERA'
+            ? ['FUERA DE LA UNIDAD', $('#dxLugar').value.trim()].filter(Boolean).join(' · ') : $('#dxLugar').value.trim(),
           producto: /COVID/i.test(base.vacuna) ? $('#dxProducto').value : '',
           tieneComorbilidades: $('#dxRiesgo').hidden ? '' : $('#dxTieneComorbilidades').value,
           comorbilidades: $('#dxRiesgo').hidden || $('#dxTieneComorbilidades').value !== 'SI' ? [] :
@@ -3932,7 +3936,9 @@ async function informeSis() {
     caja.hidden = false;
     caja.innerHTML = `<p class="hint"><b>${r.contadas}</b> de ${r.total} dosis aplicadas en ${esc(mes)} quedaron en el informe.` +
       (r.pendientes.length ? ` <b>${r.pendientes.length}</b> por revisar.` : '') + `</p>` +
-      `<button class="btn" type="button" id="btnSisCsv">Descargar CSV para el SIS</button>` +
+      `<button class="btn" type="button" id="btnSisExcel">Máscara Aplicación de Biológicos (Excel)</button> ` +
+      `<button class="btn sec" type="button" id="btnSisUm">Máscara Unidad Médica (Excel)</button> ` +
+      `<button class="btn sec" type="button" id="btnSisCsv">Descargar CSV para el SIS</button>` +
       `<div class="tabla-wrap"><table><thead><tr><th>Vacuna</th><th>Grupo / dosis</th><th>Clave</th><th>Total</th><th>Afromex.</th><th>Indígenas</th><th>Migrantes</th></tr></thead><tbody>` +
       (con.length ? con.map(f => `<tr><td>${esc(f.vacuna)}</td><td>${esc(f.grupo)}</td><td>${esc(f.clave)}</td><td><b>${f.total}</b></td><td>${f.afro}</td><td>${f.indigena}</td><td>${f.migrante}</td></tr>`).join('')
         : '<tr><td colspan="7">Sin dosis en el informe.</td></tr>') + `</tbody></table></div>` +
@@ -3940,6 +3946,27 @@ async function informeSis() {
         r.pendientes.map(p => `<li>${esc(p.folio)} · ${esc(p.vacuna)} ${esc(p.dosis)} (${esc(p.fecha)}): ${esc(p.motivo)}</li>`).join('') + '</ul>' : '') +
       (r.sinDesglose.length ? `<p class="hint">${r.sinDesglose.length} dosis de personas registradas como "indígena o afromexicana" sin indicar cuál: no se cuentan en esas columnas hasta corregir su registro.</p>` : '');
     $('#btnSisCsv').onclick = () => descargarArchivo(r.csv, `SIS_BIOLOGICOS_${clues}_${mes.replace('-', '')}.csv`, 'text/csv');
+    $('#btnSisExcel').onclick = async () => {
+      const b = $('#btnSisExcel');
+      b.disabled = true;
+      msgImp('Generando la máscara oficial…');
+      try {
+        const x = await llamar('generarExcelSisBiologicos', { clues, mes });
+        descargarArchivo(Uint8Array.from(atob(x.base64), c => c.charCodeAt(0)), x.nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        msgImp('Máscara lista: al abrirla en Excel se recalculan su hoja CSV y su validación.');
+      } catch (e) { msgImp(e.message, true); } finally { b.disabled = false; }
+    };
+    $('#btnSisUm').onclick = async () => {
+      const b = $('#btnSisUm');
+      b.disabled = true;
+      msgImp('Generando la máscara de unidad médica…');
+      try {
+        const x = await llamar('generarExcelSisUnidadMedica', { clues, mes });
+        descargarArchivo(Uint8Array.from(atob(x.base64), c => c.charCodeAt(0)), x.nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        const v = x.valores;
+        msgImp(`Máscara de unidad médica lista con unidad, mes y año. Hoja FU (fuera de la unidad, embarazadas): Td 1a ${v.FUE11}, 2a ${v.FUE12}, refuerzo ${v.FUE13}; antiinfluenza ${v.FUE28}. El resto lo llena la unidad.`);
+      } catch (e) { msgImp(e.message, true); } finally { b.disabled = false; }
+    };
     msgImp('Informe SIS listo: revise los pendientes antes de entregar el CSV.');
   } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
 }
