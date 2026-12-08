@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-<script>window.RECURSOS_CENSIA = {"jsqr":"assets/vendor/jsqr-1.4.0-bc40c8a15196.js"};</script>
+<script>window.RECURSOS_CENSIA = {"jsqr":"assets/vendor/jsqr-1.4.0-bc40c8a15196.js","esaviXlsm":"assets/esavi/mascara-esavi-85b02e6fceed.xlsm"};</script>
 <script>window.API_CENSIA = "https://script.google.com/macros/s/AKfycbxYr4pUuz1Modhvhk4s8EvthEkN7upYnMMhzeQlfGkABLzWkx52XVit_bYkwYx4kipK/exec";</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1452,6 +1452,149 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
   return { llenarEstudio };
 });
 
+/* Escribe un estudio de ESAVI en la máscara oficial .xlsm (vacía: plantilla/esavi_xlsm.py) sin tocar las macros.
+ * Solo reescribe las hojas Registro y Base de Datos; las demás partes del ZIP se copian tal cual.
+ * Navegador: window.ExcelESAVI (requiere EstudioESAVI). Node: module.exports.
+ */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica(require('./estudio_esavi.js'));
+  else raiz.ExcelESAVI = fabrica(raiz.EstudioESAVI);
+})(this, function (E) {
+  const REGISTRO = 'xl/worksheets/sheet1.xml', BASE = 'xl/worksheets/sheet2.xml';
+  // E9 trae una fórmula que deduce la CURP; manda la CURP capturada. Las demás fórmulas se conservan.
+  const REEMPLAZA_FORMULA = new Set(['E9']);
+  const utf8 = new TextEncoder(), texto = new TextDecoder();
+
+  async function transformar(datos, clase) {
+    return new Uint8Array(await new Response(new Blob([datos]).stream().pipeThrough(new clase('deflate-raw'))).arrayBuffer());
+  }
+
+  let TABLA;
+  function crc32(d) {
+    if (!TABLA) TABLA = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < d.length; i++) c = TABLA[(c ^ d[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function leerZip(bytes) {
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let fin = bytes.length - 22;
+    while (fin >= 0 && v.getUint32(fin, true) !== 0x06054b50) fin--;
+    if (fin < 0) throw new Error('La máscara de Excel está dañada o no se descargó completa');
+    let p = v.getUint32(fin + 16, true);
+    return Array.from({ length: v.getUint16(fin + 10, true) }, () => {
+      const metodo = v.getUint16(p + 10, true), crc = v.getUint32(p + 16, true), comp = v.getUint32(p + 20, true), real = v.getUint32(p + 24, true);
+      const n = v.getUint16(p + 28, true), extra = v.getUint16(p + 30, true), nota = v.getUint16(p + 32, true), local = v.getUint32(p + 42, true);
+      const nombre = texto.decode(bytes.subarray(p + 46, p + 46 + n));
+      const ini = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      p += 46 + n + extra + nota;
+      return { nombre, metodo, crc, real, datos: bytes.subarray(ini, ini + comp) };
+    });
+  }
+
+  function escribirZip(partes) {
+    const trozos = [], indice = [];
+    let pos = 0;
+    const cabecera = (largo, campos) => {
+      const b = new Uint8Array(largo), v = new DataView(b.buffer);
+      campos.forEach(([o, n, x]) => (n === 2 ? v.setUint16(o, x, true) : v.setUint32(o, x, true)));
+      return b;
+    };
+    for (const x of partes) {
+      const nombre = utf8.encode(x.nombre);
+      const comunes = base => [[base, 2, 20], [base + 2, 2, 0x800], [base + 4, 2, x.metodo], [base + 8, 2, 0x21], [base + 10, 4, x.crc],
+        [base + 14, 4, x.datos.length], [base + 18, 4, x.real], [base + 22, 2, nombre.length]];
+      trozos.push(cabecera(30, [[0, 4, 0x04034b50], ...comunes(4)]), nombre, x.datos);
+      indice.push(cabecera(46, [[0, 4, 0x02014b50], [4, 2, 20], ...comunes(6), [42, 4, pos]]), nombre);
+      pos += 30 + nombre.length + x.datos.length;
+    }
+    const largo = indice.reduce((s, t) => s + t.length, 0);
+    const cierre = cabecera(22, [[0, 4, 0x06054b50], [8, 2, partes.length], [10, 2, partes.length], [12, 4, largo], [16, 4, pos]]);
+    const todo = [...trozos, ...indice, cierre];
+    const salida = new Uint8Array(pos + largo + 22);
+    let o = 0;
+    for (const t of todo) { salida.set(t, o); o += t.length; }
+    return salida;
+  }
+
+  const escXml = s => String(s).replace(/[^\u0009\u0020-\uD7FF\uE000-\uFFFD]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const columna = ref => [...ref.match(/^[A-Z]+/)[0]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+  const letra = n => (n > 26 ? letra(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + (n - 1) % 26);
+
+  /** { numero } para fechas y claves numéricas; { cadena } para lo demás. */
+  function convertir(valor, tipo) {
+    if (tipo === 'fecha') {
+      const m = valor.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (m) return { numero: (Date.UTC(+m[3], m[2] - 1, +m[1]) - Date.UTC(1899, 11, 30)) / 86400000 };
+    }
+    if (tipo !== 'texto' && /^(0|[1-9]\d{0,8})$/.test(valor)) return { numero: Number(valor) };
+    return { cadena: valor };
+  }
+
+  function celda(ref, anterior, dato) {
+    const estilo = (anterior.match(/ s="\d+"/) || [''])[0];
+    const formula = !REEMPLAZA_FORMULA.has(ref) && (anterior.match(/<f[ >][\s\S]*?<\/f>|<f[^>]*\/>/) || [''])[0];
+    if (formula) {  // se conserva la fórmula; el valor guardado es lo que se ve antes de recalcular
+      const num = dato.numero !== undefined;
+      return `<c r="${ref}"${estilo}${num ? '' : ' t="str"'}>${formula}<v>${num ? dato.numero : escXml(dato.cadena)}</v></c>`;
+    }
+    return dato.numero !== undefined ? `<c r="${ref}"${estilo}><v>${dato.numero}</v></c>`
+      : `<c r="${ref}"${estilo} t="inlineStr"><is><t xml:space="preserve">${escXml(dato.cadena)}</t></is></c>`;
+  }
+
+  function escribirCeldas(xml, valores) {
+    const filas = new Map();
+    for (const [ref, dato] of valores) {
+      const f = Number(ref.match(/\d+$/)[0]);
+      if (!filas.has(f)) filas.set(f, []);
+      filas.get(f).push([ref, dato]);
+    }
+    for (const [f, nuevas] of filas) {
+      const re = new RegExp(`<row r="${f}"(?: [^>]*?)?(?:/>|>[\\s\\S]*?</row>)`);
+      const fila = xml.match(re);
+      if (!fila) throw new Error('La máscara no tiene la fila ' + f);
+      const apertura = fila[0].match(/^<row[^>]*?(?=\/?>)/)[0];
+      const celdas = new Map((fila[0].match(/<c r="[A-Z]+\d+"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []).map(c => [c.match(/r="([A-Z]+\d+)"/)[1], c]));
+      for (const [ref, dato] of nuevas) celdas.set(ref, celda(ref, celdas.get(ref) || '', dato));
+      const orden = [...celdas.keys()].sort((a, b) => columna(a) - columna(b));
+      const nueva = `${apertura.replace(/ spans="[^"]*"/, '')}>${orden.map(k => celdas.get(k)).join('')}</row>`;
+      xml = xml.replace(re, () => nueva);
+    }
+    return xml;
+  }
+
+  /** plantilla: Uint8Array de la máscara vacía; celdas: celda de Registro de cada columna; valores: estudio. */
+  async function llenarMascara({ plantilla, celdas, valores }) {
+    const registro = new Map(), base = new Map();
+    E.fila(valores).forEach((valor, i) => {
+      if (!valor) return;
+      const dato = convertir(valor, E.CAMPOS[i + 1].tipo);
+      registro.set(celdas[i], dato);
+      base.set(letra(i + 1) + '2', dato);
+    });
+    const cambios = {
+      [REGISTRO]: x => escribirCeldas(x, registro),
+      [BASE]: x => escribirCeldas(x, base),
+      'xl/workbook.xml': x => x.replace(/<calcPr(?![^>]*fullCalcOnLoad)/, '<calcPr fullCalcOnLoad="1"'),
+      // Sin cadena de cálculo Excel la reconstruye; así no marca error por la fórmula reemplazada.
+      '[Content_Types].xml': x => x.replace(/<Override[^>]*calcChain[^>]*\/>/, ''),
+      'xl/_rels/workbook.xml.rels': x => x.replace(/<Relationship [^>]*calcChain\.xml"[^>]*\/>/, ''),
+    };
+    const partes = leerZip(plantilla).filter(p => p.nombre !== 'xl/calcChain.xml');
+    for (const p of partes) {
+      if (!cambios[p.nombre]) continue;
+      const original = p.metodo === 8 ? await transformar(p.datos, DecompressionStream) : p.datos;
+      const nuevo = utf8.encode(cambios[p.nombre](texto.decode(original)));
+      Object.assign(p, { metodo: 8, crc: crc32(nuevo), real: nuevo.length, datos: await transformar(nuevo, CompressionStream) });
+    }
+    return escribirZip(partes);
+  }
+
+  return { llenarMascara };
+});
+
+var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14", "V14", "W14", "X14", "AG14", "E17", "D20", "R20", "AC20", "D23", "Q23", "AA23", "H25", "H29", "T29", "AF29", "E31", "O31", "AB31", "L33", "U33", "AE33", "D35", "AD35", "G41", "T41", "AF41", "D43", "S43", "AC43", "J47", "AH47", "J50", "AH50", "D55", "T55", "AE55", "F58", "T58", "AF58", "G60", "AB60", "G62", "AJ62", "S64", "H66", "U66", "M69", "AB69", "U70", "AH70", "O71", "F73", "N75", "M76", "T76", "H77", "M77", "X77", "C84", "C85", "C86", "C87", "C88", "C89", "I84", "I85", "I86", "I87", "I88", "I89", "O84", "O85", "O86", "O87", "O88", "O89", "R84", "R85", "R86", "R87", "R88", "R89", "T84", "T85", "T86", "T87", "T88", "T89", "Y84", "Y85", "Y86", "Y87", "Y88", "Y89", "AA84", "AA85", "AA86", "AA87", "AA88", "AA89", "AC84", "AC85", "AC86", "AC87", "AC88", "AC89", "AE84", "AE85", "AE86", "AE87", "AE88", "AE89", "AG84", "AG85", "AG86", "AG87", "AG88", "AG89", "AJ84", "AJ85", "AJ86", "AJ87", "AJ88", "AJ89", "F91", "U91", "J93", "AC93", "N95", "T95", "T96", "T97", "AA95", "AA96", "AA97", "AH95", "L97", "AI97", "O101", "Y101", "AF101", "O103", "AA103", "AC103", "AE103", "AG103", "AI103", "G107", "M107", "Q107", "T107", "X107", "AD107", "AH107", "I110", "I111", "I112", "I113", "I114", "I115", "I116", "I117", "I119", "I120", "I121", "I122", "I123", "I124", "R110", "R111", "R112", "R113", "R114", "R115", "R116", "R117", "R118", "R119", "R120", "R121", "R122", "R123", "R124", "AA110", "AA111", "AA112", "AA113", "AA114", "AA115", "AA116", "AA117", "AA118", "AA119", "AA120", "AA122", "AA123", "AA124", "AL110", "AL111", "AL112", "AL113", "AL114", "AL115", "AL116", "AL117", "AL118", "AD121", "D127", "T129", "U132", "D134", "O139", "AG139", "B152", "D144", "D145", "D146", "V143", "V144", "V145", "V146", "D151", "T151", "AD151", "G153", "S153", "AE153", "J155", "T155", "AE155", "G157", "U157", "AK157", "F162", "H165", "S165", "AF165", "H169", "X169", "AD169", "F173", "J175", "S175", "AB175", "Q178", "Q179", "Q180", "AD178", "AD179", "AD180"];
 </script>
 
 <!-- GENERADO por motor/empaquetar.js — no editar a mano. -->
@@ -2539,6 +2682,21 @@ function aplicarPerfil() {
     $('#esaviMiUnidad').closest('label').hidden = true;
     activarTab('seguimiento');
   }
+  aplicarVista();
+}
+
+/** Ligas por público (?perfil=autoridades | operativo): solo ordenan el menú; los permisos son los de la sesión. */
+const VISTAS = {
+  autoridades: ['seguimiento', 'resumen', 'imprimir', 'esavi', 'animales'],
+  operativo: ['captura', 'animales']
+};
+function aplicarVista() {
+  const vista = VISTAS[new URLSearchParams(location.search).get('perfil')];
+  if (!vista) return;
+  const botones = [...document.querySelectorAll('nav button')];
+  botones.forEach(b => { b.hidden = b.hidden || !vista.includes(b.dataset.tab); });
+  const primero = botones.find(b => !b.hidden);
+  if (primero) activarTab(primero.dataset.tab);
 }
 
 
@@ -4467,6 +4625,7 @@ function pintarEstudio() {
     (devolver ? '<button class="btn sec" type="button" id="estDevolver">Devolver a la unidad</button>' : '') +
     '<button class="btn sec" type="button" id="estCopiar">Copiar fila para la máscara</button>' +
     '<button class="btn sec" type="button" id="estPdf">Descargar PDF del formato</button>' +
+    '<button class="btn sec" type="button" id="estExcel">Descargar Excel con macros</button>' +
     '<button class="btn sec" type="button" id="estCerrar">Cerrar</button>';
   const al = (id, fn) => { const b = $('#' + id); if (b) b.onclick = fn; };
   al('estGuardar', () => guardarEstudio());
@@ -4474,6 +4633,7 @@ function pintarEstudio() {
   al('estDevolver', () => cambiarEstudio('BORRADOR'));
   al('estCopiar', copiarFilaEstudio);
   al('estPdf', descargarEstudioPdf);
+  al('estExcel', descargarEstudioExcel);
   al('estCerrar', () => { $('#estudioPanel').hidden = true; });
 }
 
@@ -4558,6 +4718,36 @@ async function descargarEstudioPdf() {
     a.click();
     a.remove();
     msgEstudio('PDF descargado.' + (r.avisos.length ? ' Revise: ' + r.avisos.join('; ') : ''));
+  } catch (e) {
+    msgEstudio(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/** Máscara oficial .xlsm llena en el navegador: los datos del caso no salen del equipo. */
+async function descargarEstudioExcel() {
+  const btn = $('#estExcel');
+  btn.disabled = true;
+  try {
+    const edita = ROL_ESTUDIO[rolEstudio(ESTUDIO.estado)] === ESTUDIO.estado;
+    if (edita && !await guardarEstudio()) return;
+    msgEstudio('Preparando el Excel (la máscara pesa 7 MB)…');
+    const ruta = window.RECURSOS_CENSIA && window.RECURSOS_CENSIA.esaviXlsm;
+    if (!ruta) throw new Error('El Excel con macros se descarga desde https://oscarog23.github.io/censo-censia-2026/');
+    const respuesta = await fetch(ruta);
+    if (!respuesta.ok) throw new Error('No se pudo descargar la máscara. Revise su conexión.');
+    const xlsm = await ExcelESAVI.llenarMascara({
+      plantilla: new Uint8Array(await respuesta.arrayBuffer()), celdas: window.CELDAS_ESAVI, valores: ESTUDIO.valores
+    });
+    const url = URL.createObjectURL(new Blob([xlsm], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ESAVI_' + ESTUDIO.id + '.xlsm';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    msgEstudio('Excel descargado. Al abrirlo pulse "Habilitar edición" y "Habilitar contenido".');
   } catch (e) {
     msgEstudio(e.message, true);
   } finally {
@@ -4837,7 +5027,7 @@ document.querySelectorAll('nav button').forEach(b => {
   b.tabIndex = b.classList.contains('activo') ? 0 : -1;
   b.onclick = () => activarTab(b.dataset.tab);
   b.addEventListener('keydown', e => {
-    const tabs = [...document.querySelectorAll('nav button')];
+    const tabs = [...document.querySelectorAll('nav button')].filter(x => !x.hidden);
     const i = tabs.indexOf(b);
     let siguiente;
     if (e.key === 'ArrowRight') siguiente = tabs[(i + 1) % tabs.length];
