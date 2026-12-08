@@ -51,6 +51,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     <button type="button" id="tab-imprimir" role="tab" aria-controls="imprimir" aria-selected="false" class="" data-tab="imprimir"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6zM18 11h.01"/></svg><span>Imprimir anexos</span></button>
     <button type="button" id="tab-esavi" role="tab" aria-controls="esavi" aria-selected="false" class="" data-tab="esavi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M12 8v5M12 16h.01"/></svg><span>ESAVI <b id="cuentaAlertas" class="etq ATRASADA" hidden></b></span></button>
     <button type="button" id="tab-animales" role="tab" aria-controls="animales" aria-selected="false" class="" data-tab="animales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="11" r="2"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="19" cy="11" r="2"/><path d="M12 11c-3 0-6 5-5 7.500s4 .500 5 .500 4 2 5-.500-2-7.500-5-7.500z"/></svg><span>Perros y gatos</span></button>
+    <button type="button" id="tab-existencias" role="tab" aria-controls="existencias" aria-selected="false" class="" data-tab="existencias"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span>Existencias</span></button>
     <button type="button" id="tab-usuarios" role="tab" aria-controls="usuarios" aria-selected="false" class="" data-tab="usuarios" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11l2 2 4-4"/></svg><span>Usuarios</span></button>
   </nav>
   <div class="sesion-chip" id="sesionChip" hidden><span id="sesUsuario"></span><button type="button" class="btn sec" id="btnSalir">Salir</button></div>
@@ -426,6 +427,27 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
   </section>
 
   <!-- VACUNACIÓN ANTIRRÁBICA (servidor: Antirrabica.js). Aparte de la captura de personas. -->
+  <section id="existencias" role="tabpanel" aria-labelledby="tab-existencias" class="tab">
+    <style>
+      #existencias .ex-fila { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; align-items:end; padding:12px 0; border-top:1px solid #e3e9e4; }
+      #existencias .ex-fila label { font-size:12px; font-weight:600; }
+      #existencias .ex-fila input, #existencias .ex-fila select { display:block; width:100%; margin-top:4px; }
+    </style>
+    <div class="page-heading"><div><p class="eyebrow">RED DE FRÍO</p><h2 id="heading-existencias" tabindex="-1">Existencias de biológico</h2><p class="description">Anote lo que hay hoy en el refrigerador, en dosis (no en frascos). Al guardar, sustituye su reporte anterior.</p></div></div>
+    <fieldset>
+      <div class="grid">
+        <div class="campo"><label for="exLugar">Unidad (CLUES) o cámara</label><input id="exLugar" list="exLugares" autocomplete="off" autocapitalize="characters"><datalist id="exLugares"></datalist></div>
+        <div class="campo"><label for="exFecha">Fecha de corte</label><input id="exFecha" type="date"></div>
+      </div>
+      <p class="hint" id="exUltimo"></p>
+      <div id="exFilas"></div>
+      <datalist id="exLotes"></datalist>
+      <p><button type="button" class="btn sec" id="exAgregar">Agregar lote</button> <button type="button" class="btn" id="exGuardar">Guardar existencias</button></p>
+    </fieldset>
+    <p><button type="button" class="btn sec" id="exDescargar">Descargar Formato Existencias PVU (Excel)</button></p>
+    <div class="msg" id="exMsg" role="status" aria-live="polite"></div>
+  </section>
+
   <section id="animales" role="tabpanel" aria-labelledby="tab-animales" class="tab">
     <style>
       #animales .page-heading { border-left:6px solid #9a5b13; padding-left:14px; }
@@ -2687,8 +2709,8 @@ function aplicarPerfil() {
 
 /** Ligas por público (?perfil=autoridades | operativo): solo ordenan el menú; los permisos son los de la sesión. */
 const VISTAS = {
-  autoridades: ['seguimiento', 'resumen', 'imprimir', 'esavi', 'animales'],
-  operativo: ['captura', 'animales']
+  autoridades: ['seguimiento', 'resumen', 'imprimir', 'esavi', 'animales', 'existencias'],
+  operativo: ['captura', 'animales', 'existencias']
 };
 function aplicarVista() {
   const vista = VISTAS[new URLSearchParams(location.search).get('perfil')];
@@ -4808,6 +4830,7 @@ function activarTab(nombre) {
   if (nombre === 'esavi') { cargarEsavi(); cargarAlertas(); }
   if (nombre === 'usuarios') cargarUsuarios();
   if (nombre === 'animales') abrirAnimales();
+  if (nombre === 'existencias') abrirExistencias();
   if (nombre === 'imprimir') {  // se adelantan las librerías del PDF mientras se eligen los filtros
     cargarLibreria('pdflib').catch(() => {});
     cargarLibreria('fontkit').catch(() => {});
@@ -5102,6 +5125,78 @@ frm.embarazada.addEventListener('change', refrescarPersona);
 $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') buscar(); });
 
 /* ---------- Vacunación antirrábica de perros y gatos (servidor: Antirrabica.js) ---------- */
+/* ---------- Existencias de biológico (servidor: Existencias.js) ---------- */
+let EX_BIOLOGICOS = [], idExistencias = '', secuenciaExistencias = 0;
+const lugarExistencias = () => {
+  const v = $('#exLugar').value.trim().toUpperCase();
+  return v.startsWith('CAMARA') ? v : v.split(' ')[0];
+};
+function msgExistencias(texto, error = false) {
+  $('#exMsg').textContent = texto;
+  $('#exMsg').className = 'msg ' + (error ? 'err' : 'ok');
+}
+function filaExistencias(f = {}) {
+  const d = document.createElement('div');
+  d.className = 'ex-fila';
+  d.innerHTML = `<label>Biológico<select data-ex="biologico"><option value="">Elija…</option>${EX_BIOLOGICOS.map(b => `<option${b === f.biologico ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
+    <label>Lote<input data-ex="lote" list="exLotes" autocapitalize="characters" value="${esc(f.lote || '')}"></label>
+    <label>Caducidad<input data-ex="caducidad" type="date" value="${esc(f.caducidad || '')}"></label>
+    <label>Dosis<input data-ex="dosis" type="number" min="0" inputmode="numeric" value="${esc(String(f.dosis ?? ''))}"></label>
+    <label>Observaciones<input data-ex="observaciones" value="${esc(f.observaciones || '')}"></label>
+    <button type="button" class="btn sec">Quitar</button>`;
+  d.querySelector('button').onclick = () => { d.remove(); idExistencias = ''; };
+  d.oninput = () => { idExistencias = ''; };
+  $('#exFilas').appendChild(d);
+}
+async function cargarExistencias() {
+  const secuencia = ++secuenciaExistencias, lugar = lugarExistencias();
+  const completo = lugar.startsWith('CAMARA') || lugar.length === 11;
+  try {
+    const r = await llamar('existenciasConsultar', completo ? lugar : '');
+    if (secuencia !== secuenciaExistencias) return;
+    EX_BIOLOGICOS = r.biologicos;
+    $('#exLugares').innerHTML = r.camaras.map(c => `<option value="${esc(c)}">Cámara jurisdiccional</option>`).join('') +
+      CAT.unidades.map(u => `<option value="${esc(u.clues)}">${esc(u.unidad)}</option>`).join('');
+    $('#exFilas').innerHTML = '';
+    r.filas.forEach(filaExistencias);
+    if (!r.filas.length) filaExistencias();
+    idExistencias = '';
+    $('#exUltimo').textContent = r.fecha ? `Último reporte: ${fechaMx(r.fecha)}. Corrija las cantidades y guarde.` : '';
+  } catch (e) { msgExistencias(e.message, true); }
+}
+function abrirExistencias() {
+  if (!CAT.unidades) return;
+  if (SESION && SESION.rol === 'UNIDAD') { $('#exLugar').value = SESION.ambito; $('#exLugar').readOnly = true; }
+  else if (!$('#exLugar').value) $('#exLugar').value = CB.clues.valor || '';
+  if (!$('#exFecha').value) $('#exFecha').value = hoyLocalISO();
+  $('#exFecha').max = hoyLocalISO();
+  $('#exLotes').innerHTML = [...new Set((CAT.biologicos || []).map(b => b.lote))].map(l => `<option value="${esc(l)}">`).join('');
+  $('#exMsg').className = 'msg';
+  cargarExistencias();
+}
+$('#exLugar').addEventListener('change', cargarExistencias);
+$('#exAgregar').addEventListener('click', () => { filaExistencias(); idExistencias = ''; });
+$('#exGuardar').addEventListener('click', async () => {
+  const btn = $('#exGuardar');
+  btn.disabled = true;
+  try {
+    const filas = [...document.querySelectorAll('#exFilas .ex-fila')]
+      .map(d => Object.fromEntries([...d.querySelectorAll('[data-ex]')].map(c => [c.dataset.ex, c.value])));
+    idExistencias = idExistencias || nuevoIdAnimal();
+    const r = await llamar('existenciasGuardar', { id: idExistencias, lugar: lugarExistencias(), fecha: $('#exFecha').value, filas });
+    msgExistencias(`Existencias guardadas: ${r.total} lote(s).`);
+  } catch (e) { msgExistencias(e.message, true); } finally { btn.disabled = false; }
+});
+$('#exDescargar').addEventListener('click', async () => {
+  const btn = $('#exDescargar');
+  btn.disabled = true;
+  try {
+    const r = await llamar('existenciasFormato');
+    descargarArchivo(Uint8Array.from(atob(r.base64), c => c.charCodeAt(0)), r.nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    msgExistencias(`Formato listo: ${r.lotes} lote(s) de ${r.unidades} unidad(es) y ${r.camaras} cámara(s). El reporte más antiguo es del ${fechaMx(r.corteMasAntiguo)}.`);
+  } catch (e) { msgExistencias(e.message, true); } finally { btn.disabled = false; }
+});
+
 let idAnimal = '', secuenciaAnimales = 0;
 const anValor = nombre => { const r = document.querySelector(`input[name="${nombre}"]:checked`); return r ? r.value : ''; };
 const cluesAnimal = () => $('#anClues').value.trim().split(' ')[0].toUpperCase();
