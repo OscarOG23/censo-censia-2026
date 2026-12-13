@@ -68,7 +68,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     <button type="button" id="tab-existencias" role="tab" aria-controls="existencias" aria-selected="false" class="" data-tab="existencias"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span>Existencias</span></button>
     <button type="button" id="tab-usuarios" role="tab" aria-controls="usuarios" aria-selected="false" class="" data-tab="usuarios" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11l2 2 4-4"/></svg><span>Avisos</span></button>
   </nav>
-  <div class="sesion-chip" id="sesionChip" hidden><span id="sesUsuario"></span><button type="button" class="btn sec" id="btnSalir">Salir</button></div>
+  <div class="sesion-chip" id="sesionChip" hidden><span id="sesUsuario"></span><a class="btn" id="btnEntrarPortal" style="text-decoration:none" href="https://nexo-sanitario.pages.dev/?ir=vacunacion" target="_top" rel="noopener" hidden>Entrar con Nexo Sanitario</a><button type="button" class="btn sec" id="btnSalir">Salir</button></div>
 </div></header>
 
 <div id="entrada" class="entrada" role="dialog" aria-modal="true" aria-labelledby="entradaTitulo" hidden>
@@ -2671,6 +2671,8 @@ function aplicarPerfil() {
   $('#sesionChip').hidden = false;
   $('#sesUsuario').textContent = s.rol === 'UNIVERSAL' ? s.nombre : s.usuario + ' · ' + (s.nombre || s.rol);
   $('#btnSalir').hidden = s.rol === 'UNIVERSAL';
+  // Acceso general: el botón lleva a entrar con la cuenta del portal (perfil y ámbito propios).
+  $('#btnEntrarPortal').hidden = s.rol !== 'UNIVERSAL';
   document.body.dataset.perfil = s.captura ? 'unidad' : 'consulta';
   $('#tab-captura').hidden = !s.captura;
   $('#tab-usuarios').hidden = !s.administra;
