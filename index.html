@@ -4,6 +4,20 @@
 <script>window.RECURSOS_CENSIA = {"jsqr":"assets/vendor/jsqr-1.4.0-bc40c8a15196.js","esaviXlsm":"assets/esavi/mascara-esavi-85b02e6fceed.xlsm"};</script>
 <script>window.API_CENSIA = "https://script.google.com/macros/s/AKfycbxYr4pUuz1Modhvhk4s8EvthEkN7upYnMMhzeQlfGkABLzWkx52XVit_bYkwYx4kipK/exec";</script>
 <meta charset="UTF-8">
+<meta name="referrer" content="no-referrer">
+<script>
+// Boleto del portal (Nexo Sanitario): se toma y se quita de la dirección antes de cargar nada más,
+// para que no quede en el historial ni viaje a otros sitios. Solo sirve una vez (Boleto.js).
+window.BOLETO_PORTAL = (function () {
+  try {
+    var u = new URL(location.href), b = u.searchParams.get('boleto');
+    if (b === null) return '';
+    u.searchParams.delete('boleto');
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+    return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(b) ? b : '';
+  } catch (e) { return ''; }
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Censo Nominal CENSIA</title>
 <style>
@@ -52,20 +66,18 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     <button type="button" id="tab-esavi" role="tab" aria-controls="esavi" aria-selected="false" class="" data-tab="esavi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M12 8v5M12 16h.01"/></svg><span>ESAVI <b id="cuentaAlertas" class="etq ATRASADA" hidden></b></span></button>
     <button type="button" id="tab-animales" role="tab" aria-controls="animales" aria-selected="false" class="" data-tab="animales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="11" r="2"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="19" cy="11" r="2"/><path d="M12 11c-3 0-6 5-5 7.500s4 .500 5 .500 4 2 5-.500-2-7.500-5-7.500z"/></svg><span>Perros y gatos</span></button>
     <button type="button" id="tab-existencias" role="tab" aria-controls="existencias" aria-selected="false" class="" data-tab="existencias"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span>Existencias</span></button>
-    <button type="button" id="tab-usuarios" role="tab" aria-controls="usuarios" aria-selected="false" class="" data-tab="usuarios" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11l2 2 4-4"/></svg><span>Usuarios</span></button>
+    <button type="button" id="tab-usuarios" role="tab" aria-controls="usuarios" aria-selected="false" class="" data-tab="usuarios" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11l2 2 4-4"/></svg><span>Avisos</span></button>
   </nav>
   <div class="sesion-chip" id="sesionChip" hidden><span id="sesUsuario"></span><button type="button" class="btn sec" id="btnSalir">Salir</button></div>
 </div></header>
 
 <div id="entrada" class="entrada" role="dialog" aria-modal="true" aria-labelledby="entradaTitulo" hidden>
-  <form class="entrada-caja" id="frmEntrada">
+  <div class="entrada-caja" id="frmEntrada">
     <h2 id="entradaTitulo">Censo Nominal CENSIA 2026</h2>
-    <p class="hint">Entre con el usuario y la clave de su unidad, coordinación, jurisdicción o región. Si no la tiene, pídala a la región.</p>
-    <div class="campo"><label for="entUsuario">Usuario</label><input id="entUsuario" name="usuario" autocomplete="username" autocapitalize="characters" spellcheck="false" placeholder="Su CLUES, p. ej. MCIMB000856" required></div>
-    <div class="campo"><label for="entClave">Clave</label><input id="entClave" name="clave" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required></div>
-    <button class="btn" type="submit" id="btnEntrar">Entrar</button>
+    <p class="hint">Se entra con su cuenta de Nexo Sanitario, el portal de la jurisdicción. Ahí se dan el perfil y las unidades de cada persona.</p>
+    <a class="btn" id="btnPortal" style="text-decoration:none" href="https://nexo-sanitario.pages.dev/?ir=vacunacion" target="_top" rel="noopener">Entrar con Nexo Sanitario</a>
     <div id="entradaMsg" class="msg" role="alert"></div>
-  </form>
+  </div>
 </div>
 
 <main id="contenido" tabindex="-1">
@@ -302,7 +314,6 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         .entrada { position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:16px; background:var(--page); overflow-y:auto; }
         .entrada-caja { width:100%; max-width:400px; display:flex; flex-direction:column; gap:16px; background:var(--surface); border:1px solid var(--borde); border-radius:16px; padding:28px 24px; box-shadow:var(--shadow); }
         .entrada-caja h2 { margin:0; font-size:20px; color:var(--ink); }
-        #entClave { text-transform:none; }
         .sesion-chip { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:12px; font-weight:600; color:var(--muted); }
         .sesion-chip .btn { min-height:38px; padding:8px 14px; }
         body[data-perfil=consulta] #frm button[type=submit], body[data-perfil=consulta] .solo-captura { display:none; }
@@ -600,19 +611,18 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
   </section>
   <!-- USUARIOS (solo región) -->
   <section id="usuarios" role="tabpanel" aria-labelledby="tab-usuarios" class="tab">
-    <div class="page-heading"><div><p class="eyebrow">ADMINISTRACIÓN</p><h2 id="heading-usuarios" tabindex="-1">Usuarios y claves</h2><p class="description">Cada unidad entra con su CLUES; coordinaciones y jurisdicciones ven solo sus unidades. La clave se muestra una sola vez al generarla: anótela y entréguela a la persona responsable.</p></div></div>
+    <div class="page-heading"><div><p class="eyebrow">ADMINISTRACIÓN</p><h2 id="heading-usuarios" tabindex="-1">Correos de avisos</h2><p class="description">Quién recibe los avisos de ESAVI por unidad, coordinación, jurisdicción y región. Las cuentas y los perfiles se dan en Nexo Sanitario.</p></div></div>
     <div class="filtros">
       <input id="usFiltro" placeholder="Buscar usuario, unidad o rol" autocomplete="off">
-      <button class="btn sec" type="button" id="btnUsCrear">Crear usuarios que falten (desde el catálogo)</button>
-      <button class="btn sec" type="button" id="btnUsClaves">Generar claves faltantes y descargar lista</button>
+      <button class="btn sec" type="button" id="btnUsCrear">Agregar los que falten (desde el catálogo)</button>
     </div>
     <details class="vac"><summary>Coordinaciones de las unidades (fuente oficial JST)</summary>
-      <p class="hint">Pegue dos columnas, CLUES y COORDINACIÓN, una unidad por renglón (archivo docs/acceso/coordinaciones_jst.csv). Después use "Crear usuarios que falten" para crear los usuarios de coordinación.</p>
+      <p class="hint">Pegue dos columnas, CLUES y COORDINACIÓN, una unidad por renglón (archivo docs/acceso/coordinaciones_jst.csv). Después use "Agregar los que falten" para los correos de coordinación.</p>
       <textarea id="usCoord" spellcheck="false" placeholder="MCIMB000856,CEAPS SAN SALVADOR ATENCO"></textarea>
       <button class="btn sec" type="button" id="btnUsCoord" style="margin:10px 0">Guardar coordinaciones</button>
     </details>
     <div id="usClave" class="msg" role="status" aria-live="polite"></div>
-    <div class="tabla-wrap"><table id="usTabla"><thead><tr><th>Usuario</th><th>Rol</th><th>Nombre</th><th>Correo</th><th>Estado</th><th>Último acceso</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="tabla-wrap"><table id="usTabla"><thead><tr><th>Usuario</th><th>Rol</th><th>Nombre</th><th>Correo</th><th>Estado</th><th></th></tr></thead><tbody></tbody></table></div>
   </section>
 </main>
 <footer class="app-footer"><strong>CENSIA · Censo nominal de vacunación</strong><span>Registro y seguimiento · 2026</span></footer>
@@ -2646,28 +2656,8 @@ function pedirEntrada(aviso) {
   const m = $('#entradaMsg');
   m.textContent = aviso || '';
   m.className = 'msg' + (aviso ? ' err' : '');
-  setTimeout(() => $('#entUsuario').focus(), 50);
+  setTimeout(() => $('#btnPortal').focus(), 50);
 }
-
-$('#frmEntrada').addEventListener('submit', async e => {
-  e.preventDefault();
-  const btn = $('#btnEntrar'), m = $('#entradaMsg');
-  btn.disabled = true;
-  btn.setAttribute('aria-busy', 'true');
-  m.className = 'msg';
-  try {
-    guardarSesion(await llamar('iniciarSesion', $('#entUsuario').value, $('#entClave').value));
-    $('#entClave').value = '';
-    $('#entrada').hidden = true;
-    arrancar();
-  } catch (err) {
-    m.textContent = err.message;
-    m.className = 'msg err';
-  } finally {
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
-  }
-});
 
 $('#btnSalir').addEventListener('click', async () => {
   try { await llamar('cerrarSesion'); } catch (e) { /* la sesión se borra de todos modos */ }
@@ -3193,30 +3183,13 @@ function pintarUsuarios() {
   $('#usTabla tbody').innerHTML = filas.map(u => `<tr>
       <td><b>${esc(u.usuario)}</b></td><td>${esc(ROL_TXT[u.rol] || u.rol)}</td><td>${esc(u.nombre)}</td>
       <td><button class="btn sec" type="button" data-correo="${esc(u.usuario)}">${esc(u.correo || 'Agregar')}</button></td>
-      <td>${u.activo !== 'SI' ? 'Desactivado' : u.bloqueado ? 'Bloqueado' : u.conClave ? 'Con clave' : 'Sin clave'}</td>
-      <td>${esc(u.ultimoAcceso || '—')}</td>
+      <td>${u.activo !== 'SI' ? 'Sin avisos' : 'Recibe avisos'}</td>
       <td style="display:flex;gap:6px">
-        <button class="btn sec" type="button" data-clave="${esc(u.usuario)}">${u.conClave ? 'Nueva clave' : 'Generar clave'}</button>
-        <button class="btn sec" type="button" data-activo="${esc(u.usuario)}">${u.activo === 'SI' ? 'Desactivar' : 'Activar'}</button>
-      </td></tr>`).join('') || '<tr><td colspan="7">Sin usuarios. Use "Crear usuarios que falten".</td></tr>';
+        <button class="btn sec" type="button" data-activo="${esc(u.usuario)}">${u.activo === 'SI' ? 'Quitar avisos' : 'Dar avisos'}</button>
+      </td></tr>`).join('') || '<tr><td colspan="6">Sin renglones. Use "Agregar los que falten".</td></tr>';
 }
 
 $('#usFiltro').addEventListener('input', pintarUsuarios);
-$('#btnUsClaves').addEventListener('click', async () => {
-  if (!confirm('Se generará una clave para cada usuario que aún no tiene. La lista se descarga una sola vez: guárdela en un lugar seguro y no la comparta por grupos. ¿Continuar?')) return;
-  try {
-    const lista = await llamar('usuariosGenerarClavesFaltantes');
-    if (!lista.length) return msgUsuarios('Todos los usuarios activos ya tienen clave.');
-    const csv = '﻿USUARIO,ROL,NOMBRE,CLAVE\n' + lista.map(u => [u.usuario, u.rol, u.nombre, u.clave]
-      .map(x => '"' + String(x).replace(/"/g, '""') + '"').join(',')).join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    a.download = 'claves_censia_' + hoyLocalISO() + '.csv';
-    document.body.appendChild(a); a.click(); a.remove();
-    msgUsuarios(lista.length + ' clave(s) generada(s); se descargó la lista. Entregue a cada unidad solo la suya.');
-    cargarUsuarios();
-  } catch (e) { msgUsuarios(esc(e.message), true); }
-});
 $('#btnUsCoord').addEventListener('click', async () => {
   try {
     const r = await llamar('unidadesFijarCoordinaciones', $('#usCoord').value);
@@ -3226,7 +3199,7 @@ $('#btnUsCoord').addEventListener('click', async () => {
 $('#btnUsCrear').addEventListener('click', async () => {
   try {
     const r = await llamar('usuariosCrearDesdeCatalogo');
-    msgUsuarios(r.creados + ' usuario(s) creado(s), todavía sin clave.');
+    msgUsuarios(r.creados + ' renglón(es) agregado(s).');
     cargarUsuarios();
   } catch (e) { msgUsuarios(esc(e.message), true); }
 });
@@ -3234,12 +3207,7 @@ $('#usTabla').addEventListener('click', async e => {
   const b = e.target.closest('button');
   if (!b) return;
   try {
-    if (b.dataset.clave) {
-      const u = USUARIOS.find(x => x.usuario === b.dataset.clave);
-      if (u.conClave && !confirm('La clave actual de ' + u.usuario + ' dejará de funcionar. ¿Generar una nueva?')) return;
-      const r = await llamar('usuarioGenerarClave', b.dataset.clave);
-      msgUsuarios(`Usuario <b>${esc(r.usuario)}</b> · clave <span class="clave-nueva">${esc(r.clave)}</span><br>Anótela ahora: no se vuelve a mostrar.`);
-    } else if (b.dataset.activo) {
+    if (b.dataset.activo) {
       const u = USUARIOS.find(x => x.usuario === b.dataset.activo);
       await llamar('usuarioActualizar', u.usuario, { activo: u.activo === 'SI' ? 'NO' : 'SI' });
     } else if (b.dataset.correo) {
@@ -5287,7 +5255,15 @@ $('#anLista').addEventListener('click', async e => {
 
 async function arrancar() {
   try {
+    if (window.BOLETO_PORTAL) {
+      const boleto = window.BOLETO_PORTAL;
+      window.BOLETO_PORTAL = '';
+      try { guardarSesion(await llamar('entrarConBoleto', boleto)); }
+      catch (e) { return pedirEntrada(e.message); }
+    }
     const inicio = await llamar('inicioAplicacion');
+    // Modo cerrado y sin sesión: fuera de Google se va directo al portal; dentro, el botón.
+    if (!inicio.sesion && inicio.portal && !(window.google && google.script)) return location.assign(inicio.portal);
     if (!inicio.sesion) return pedirEntrada();
     // El modo abierto sigue sin persistirse; los permisos llegan del servidor.
     SESION = Object.assign({ ficha: SESION ? SESION.ficha : '' }, inicio.sesion);
