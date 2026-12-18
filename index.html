@@ -2792,6 +2792,40 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
 </script>
 
 <script>
+/* Catálogos que casi no cambian (localidades, unidades, vacunas, estatus) guardados en el
+ * dispositivo, para abrir el formulario sin esperar al servidor. Los lotes NUNCA se guardan.
+ * El servidor manda una "version": si coincide, solo devuelve los lotes (app/Api.js). */
+(() => {
+  const CLAVE = 'censia.catalogos';
+  const borrar = () => { try { localStorage.removeItem(CLAVE); } catch (e) { /* sin almacenamiento */ } };
+  function leer() {
+    try {
+      const g = JSON.parse(localStorage.getItem(CLAVE));
+      return g && g.version && g.fijos && g.fijos.unidades ? { version: g.version, sesion: g.sesion,
+        catalogos: Object.assign({ biologicos: [] }, g.fijos) } : null;
+    } catch (e) { return null; }
+  }
+  /** Respuesta de inicioAplicacion → { catalogos completos, cambiaron }. */
+  function recibir(inicio) {
+    const c = inicio.catalogos;
+    const previo = leer();
+    if (c.sinCambios && previo && previo.version === c.version) {
+      return { catalogos: Object.assign(previo.catalogos, { biologicos: c.biologicos }), cambiaron: false };
+    }
+    if (c.sinCambios) return null;  // otra pestaña cambió lo guardado: pedir todo de nuevo
+    const fijos = { localidades: c.localidades, unidades: c.unidades, vacunas: c.vacunas, estatus: c.estatus };
+    if (c.version && !(c.localidades && c.localidades.error)) {
+      // La sesión solo se recuerda en el acceso general: con cuenta no se pinta antes de validar.
+      try { localStorage.setItem(CLAVE, JSON.stringify({ version: c.version, sesion: inicio.abierto ? inicio.sesion : null, fijos })); }
+      catch (e) { borrar(); }
+    }
+    return { catalogos: c, cambiaron: true };
+  }
+  window.CatalogosCENSIA = { leer, recibir, borrar };
+})();
+</script>
+
+<script>
 const $ = (s, r = document) => r.querySelector(s);
 const frm = $('#frm');
 let CAT = {}, editando = null, anexoActual = null;
@@ -5590,6 +5624,36 @@ $('#anLista').addEventListener('click', async e => {
   } catch (err) { msgAnimal(err.message, true); b.disabled = false; }
 });
 
+/* Arranque: con catálogos guardados el formulario se muestra sin esperar al servidor y los
+ * lotes llegan después (CatalogosCliente.html). */
+let PINTADO = null;  // rol con el que ya se armó la pantalla
+let ESPERA = 5000;   // reintento cuando hay formulario pero no señal
+
+function pintarCatalogos() {
+  prepararGeo();
+  const elegido = $('#selEstatus').value;
+  $('#selEstatus').innerHTML = CAT.estatus.map(s => `<option>${s}</option>`).join('');
+  if (elegido) $('#selEstatus').value = elegido;
+  if (!$('#fechaAplicacion').value) $('#fechaAplicacion').value = hoyLocalISO();
+  const guardada = unidadLocal();
+  if (!CB.clues.valor && guardada && CAT.unidades.some(r => r.clues === guardada)) CB.clues.fijar(guardada, true);
+  actualizarTodo();
+  refrescarPersona();
+  if (PINTADO !== SESION.rol) aplicarPerfil();
+  PINTADO = SESION.rol;
+  document.body.dataset.ready = 'true';
+}
+
+/** Pone los lotes recién llegados en las dosis ya dibujadas, sin tocar lo capturado. */
+function pintarLotes() {
+  document.querySelectorAll('#vacunas .dosis').forEach(row => {
+    if (!row._c || row._c.valor) return;
+    const lotes = opcionesLotes(row.dataset.vac);
+    row.querySelector('.lote').placeholder = lotes.length ? 'Lote' : 'Sin lotes en catálogo';
+    row._c.opts(lotes, false);
+  });
+}
+
 async function arrancar() {
   try {
     if (window.BOLETO_PORTAL) {
@@ -5598,25 +5662,41 @@ async function arrancar() {
       try { guardarSesion(await llamar('entrarConBoleto', boleto)); }
       catch (e) { return pedirEntrada(e.message); }
     }
-    const inicio = await llamar('inicioAplicacion');
-    // Modo cerrado y sin sesión: fuera de Google se va directo al portal; dentro, el botón.
-    if (!inicio.sesion && inicio.portal && !(window.google && google.script)) return location.assign(inicio.portal);
-    if (!inicio.sesion) return pedirEntrada();
-    // El modo abierto sigue sin persistirse; los permisos llegan del servidor.
+    let guardado = CatalogosCENSIA.leer();
+    // Solo en el acceso general: con cuenta del portal nada se muestra antes de validar.
+    if (!PINTADO && guardado && guardado.sesion && !(SESION && SESION.ficha)) {
+      SESION = Object.assign({ ficha: '' }, guardado.sesion);
+      CAT = guardado.catalogos;
+      pintarCatalogos();
+      $('#estadoCatalogos').textContent = 'Formulario listo. Cargando lotes…';
+    }
+    let inicio = await llamar('inicioAplicacion', guardado ? guardado.version : '');
+    let recibido = inicio.sesion ? CatalogosCENSIA.recibir(inicio) : null;
+    if (inicio.sesion && !recibido) {
+      inicio = await llamar('inicioAplicacion', '');
+      recibido = CatalogosCENSIA.recibir(inicio);
+    }
+    if (!inicio.sesion) {
+      CatalogosCENSIA.borrar();
+      // Modo cerrado y sin sesión: fuera de Google se va directo al portal; dentro, el botón.
+      if (inicio.portal && !(window.google && google.script)) return location.assign(inicio.portal);
+      return pedirEntrada();
+    }
+    // El modo abierto sigue sin persistirse la ficha; los permisos llegan del servidor.
     SESION = Object.assign({ ficha: SESION ? SESION.ficha : '' }, inicio.sesion);
-    CAT = inicio.catalogos;
-    prepararGeo();
-    $('#selEstatus').innerHTML = CAT.estatus.map(s => `<option>${s}</option>`).join('');
-    $('#fechaAplicacion').value = hoyLocalISO();
-    const guardada = unidadLocal();
-    if (guardada && CAT.unidades.some(r => r.clues === guardada)) CB.clues.fijar(guardada, true);
-    actualizarTodo();
-    refrescarPersona();
-    aplicarPerfil();
-    document.body.dataset.ready = 'true';
-    setTimeout(() => cargarLibreria('jsqr').catch(() => {}), 1500);  // lector QR listo en segundo plano
+    if (PINTADO && !recibido.cambiaron) CAT.biologicos = recibido.catalogos.biologicos;
+    else { CAT = recibido.catalogos; pintarCatalogos(); }
+    pintarLotes();
     $('#estadoCatalogos').textContent = 'Catálogos disponibles';
+    setTimeout(() => cargarLibreria('jsqr').catch(() => {}), 1500);  // lector QR listo en segundo plano
   } catch (e) {
+    if (e && e.sesion) { CatalogosCENSIA.borrar(); return; }
+    if (PINTADO) {
+      $('#estadoCatalogos').textContent = 'Sin señal: puede llenar el formulario; faltan los lotes y aún no se puede guardar. Reintentando…';
+      setTimeout(arrancar, ESPERA);
+      ESPERA = Math.min(ESPERA * 2, 60000);
+      return;
+    }
     document.body.dataset.ready = 'error';
     $('#estadoCatalogos').textContent = 'No se pudieron cargar los catálogos';
     msg('Error al cargar catálogos: ' + e.message, true);
