@@ -3144,8 +3144,28 @@ function pintarCartillaNacional(captura) {
     cat.map(x => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.id)} · ${esc(x.texto)}</option>`).join('');
   const tipoIni = window.CartillasCENSIA ? CartillasCENSIA.tipoCartilla(EXP.paciente.fechaNacimiento, EXP.paciente.sexo, hoyLocalISO()) : '';
   const C = window.CartillasCENSIA || { TIPOS: [], SERVICIOS: [], DISCAPACIDADES: [], MIGRANTES: [] };
+  // La entrega no es obligatoria: se pregunta primero y el formulario solo se abre si hace falta.
+  const nombreTipo = (C.TIPOS.find(t => t.id === tipoIni) || {}).texto || '';
+  const vigente = (EXP.entregasCartilla || []).some(e => e.estado !== 'ANULADA' && e.tipo === tipoIni);
+  // Cambió de grupo (10, 20 o 60 años) desde su última entrega o durante el último año.
+  const haceUnAnio = (Number(hoyLocalISO().slice(0, 4)) - 1) + hoyLocalISO().slice(4);
+  const antes = window.CartillasCENSIA ? CartillasCENSIA.tipoCartilla(EXP.paciente.fechaNacimiento, EXP.paciente.sexo, haceUnAnio) : '';
+  const cambio = !!tipoIni && !vigente && !(EXP.revisionCartilla && EXP.revisionCartilla.respuesta === 'MOSTRADA') && (sug.motivo === 'CAMBIO_EDAD' || (!!antes && antes !== tipoIni));
+  const rev = EXP.revisionCartilla;
+  const vista = !vigente && !!rev && rev.respuesta === 'MOSTRADA';
+  const pregunta = !tipoIni ? textoSug
+    : vigente ? `Ya tiene registrada la cartilla de ${esc(nombreTipo)}.`
+    : vista ? `Cartilla de ${esc(nombreTipo)} vista el ${fechaMx(rev.fecha)} en ${esc(rev.unidad)}.`
+    : rev ? `El ${fechaMx(rev.fecha)} dijo tener la cartilla de ${esc(nombreTipo)}, pero no la mostró. Pídasela.`
+    : `¿Tiene la cartilla de ${esc(nombreTipo)}? Vale aunque se la hayan dado en otro lugar.`;
+  const botones = vigente || vista || !tipoIni
+    ? '<button class="btn sec" type="button" data-cart="form">Registrar una entrega</button>'
+    : '<button class="btn sec" type="button" data-cart="MOSTRADA">Sí, la mostró</button> <button class="btn sec" type="button" data-cart="DECLARADA">Dice que sí, no la trae</button> <button class="btn sec" type="button" data-cart="form">No, entregar una</button>';
   return `<div class="exp-cart"><h4>Cartilla Nacional de Salud</h4>${historial}
-    <p class="cart-sug">${textoSug}</p>
+    ${cambio ? `<div class="msg err" style="display:block">Cambio de cartilla: ahora le corresponde la de ${esc(nombreTipo)}.</div>` : ''}
+    <p class="cart-sug" id="cartPregunta">${pregunta}</p>
+    <div id="cartBotones">${botones}</div>
+    <div id="cartEntrega" hidden><p class="hint">${textoSug}</p>
     <div class="cart-form">
       <div class="campo">Motivo <select id="cartMotivo">${opciones}</select></div>
       <div class="campo">Fecha de entrega <input type="date" id="cartFecha" max="${hoyLocalISO()}" value="${hoyLocalISO()}"></div>
@@ -3156,13 +3176,29 @@ function pintarCartillaNacional(captura) {
       <div class="campo">Discapacidad (CIF) <select id="cartDiscapacidad">${lista(C.DISCAPACIDADES, 'NO')}</select></div>
       <div class="campo">Tipo de migrante (opcional) <select id="cartMigrante">${lista(C.MIGRANTES, '', 'No aplica')}</select></div>
       <div class="campo">Procedencia (opcional) <input id="cartProcedencia" maxlength="120" autocomplete="off"></div>
-      <button class="btn" type="button" data-cart="registrar">Registrar entrega</button></div></div>`;
+      <button class="btn" type="button" data-cart="registrar">Registrar entrega</button></div></div></div>`;
 }
 
 let CART_HUELLA = '';  // folio + datos del último envío: el identificador solo se reutiliza con exactamente lo mismo
 const esFalloDeRed = e => e instanceof TypeError || /Servidor no disponible|Failed to fetch|NetworkError|Load failed|Tiempo de espera/i.test((e && e.message) || '');
 
 async function accionCartilla(accion, id) {
+  if (accion === 'form') { $('#cartEntrega').hidden = false; $('#cartBotones').hidden = true; return; }
+  if (accion === 'MOSTRADA' || accion === 'DECLARADA') {
+    if (!CB.clues.valor) return msgExp('Seleccione arriba su unidad', true);
+    const folio = EXP.paciente.folio;
+    const botones = document.querySelectorAll('#expCartilla button');
+    botones.forEach(b => { b.disabled = true; });
+    try {
+      await llamar('cartillaRevisionRegistrar', folio, { clues: CB.clues.valor, respuesta: accion });
+      await abrirExpediente(folio);
+      msgExp('Respuesta sobre la cartilla guardada');
+    } catch (e) {
+      botones.forEach(b => { b.disabled = false; });
+      msgExp(e.message, true);
+    }
+    return;
+  }
   const clues = CB.clues.valor;
   if (!clues) return msgExp('Seleccione arriba su unidad', true);
   const botones = document.querySelectorAll('#expCartilla button');
@@ -4277,11 +4313,37 @@ async function guardar(ev) {
   return false;
 }
 
+/** Alta nueva: si la CURP ya existe, se avisa y se abre su expediente para no capturar de nuevo. */
+let curpRevisada = '';
+async function revisarYaRegistrado() {
+  const curp = frm.curp.value.trim().toUpperCase();
+  if (editando || curp.length !== 18 || curp === curpRevisada) return;
+  curpRevisada = curp;
+  try {
+    const r = await llamar('pacienteBuscarAbrir', { curp });
+    if (editando || frm.curp.value.trim().toUpperCase() !== curp || !r.lista.length) return;
+    const folio = r.lista[0].folio;
+    const aviso = 'Esta persona ya tiene registro (' + folio + ').';
+    const abrirSuyo = async () => {
+      nuevo(true);
+      await abrirExpediente(folio, r.expediente);
+      msgExp(aviso + ' Se abrió su expediente.');
+    };
+    // Con dosis ya marcadas no se borra la captura sin preguntar.
+    if (!document.querySelector('#vacunas .m:checked')) return abrirSuyo();
+    msgScan(aviso + ' ', false);
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'btn sec', textContent: 'Abrir su expediente' });
+    b.addEventListener('click', abrirSuyo);
+    $('#scanMsg').append(b);
+  } catch (e) { curpRevisada = ''; }  // sin señal: el servidor vuelve a validar al guardar
+}
+
 function nuevo(conservarMensaje = false) {
   if (!SolicitudesCENSIA.nueva('alta')) return msg('Resuelva el envío pendiente reintentando Guardar con los mismos datos.', true);
   ++busquedaSecuencia;
   ++expedienteSecuencia;
   editando = null;
+  curpRevisada = '';
   const top = ['jurisdiccion', 'munUnidad', 'clues'];
   const guardado = Object.fromEntries(top.map(k => [k, CB[k].valor]));
   const fechaAplic = $('#fechaAplicacion').value;
@@ -5221,6 +5283,7 @@ function aplicarCurp(datos) {
   msgScan(datos.fuente === 'qr' ? '✓ Datos tomados del QR de la CURP' : '✓ Fecha y sexo tomados de la CURP', true);
   refrescarPersona();
   validarEnVivo();
+  revisarYaRegistrado();
   frm.elements.derechohabiencia.focus();
 }
 
@@ -5322,7 +5385,9 @@ window.addEventListener('pagehide', cerrarCamara);
 document.addEventListener('visibilitychange', () => { if (document.hidden) cerrarCamara(); });
 
 // CURP escrita a mano: completa fecha y sexo si faltan.
+frm.elements.curp.addEventListener('input', revisarYaRegistrado);
 frm.elements.curp.addEventListener('change', () => {
+  revisarYaRegistrado();
   const d = CapturaCENSIA.leerQRCurp(frm.elements.curp.value);
   if (!d) return;
   if (!frm.elements.fechaNacimiento.value) frm.elements.fechaNacimiento.value = d.fechaNacimiento;
