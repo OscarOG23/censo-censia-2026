@@ -210,12 +210,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
             <div id="curpMsg" class="ayuda"></div>
           </div>
           <div class="campo">Fecha de nacimiento * <input type="date" name="fechaNacimiento" required></div>
-          <div class="campo">Nacimiento múltiple: orden (si corresponde) <input type="number" name="ordenNacimiento" min="1" max="9"></div>
-          <div class="campo">Hora de nacimiento (si se conoce) <input type="time" name="horaNacimiento"></div>
+          <div class="campo solo-rn" style="display:none">Nacimiento múltiple: orden (si corresponde) <input type="number" name="ordenNacimiento" min="1" max="9"></div>
+          <div class="campo solo-rn" style="display:none">Hora de nacimiento (si se conoce) <input type="time" name="horaNacimiento"></div>
           <div class="campo">Edad / Anexo <span><span id="edadOut">—</span><b id="anexoOut" style="color:var(--verde)"></b></span></div>
           <div class="campo">Sexo *
             <select name="sexo" required>
-              <option value="">—</option><option value="H">Hombre / niño</option><option value="M">Mujer / niña</option>
+              <option value="">—</option><option value="H">Hombre</option><option value="M">Mujer</option>
             </select>
           </div>
           <div class="campo">Derechohabiencia
@@ -264,10 +264,10 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
           <div class="campo">Localidad (INEGI) <input id="localidad" autocomplete="off" placeholder="Nombre o clave"><span id="localidadHistorica" class="hint"></span></div>
           <div class="campo">Calle <input name="calle" list="listaCalles" autocomplete="off"><datalist id="listaCalles"></datalist></div>
           <div class="campo">No. ext. <input name="numExt"></div>
-          <div class="campo">AGEB <input id="ageb" autocomplete="off" placeholder="Se llena solo o con la calle"></div>
+          <div class="campo">AGEB <input id="ageb" autocomplete="off" placeholder="Si no lo sabe, déjelo vacío"></div>
           <div id="geoAyuda" class="ayuda campo ancho" role="status" aria-live="polite"></div>
           <div class="campo">Teléfono <input name="telefono" inputmode="tel"></div>
-          <div class="campo ancho"><label><input type="checkbox" name="seguimientoWA" value="SI"> Acepta seguimiento por WhatsApp para vigilar molestias después de la vacuna (ESAVI)</label>
+          <div class="campo ancho"><label><input type="checkbox" name="seguimientoWA" value="SI" checked> Acepta seguimiento por WhatsApp para vigilar molestias después de la vacuna (ESAVI)</label>
             <span class="hint">Se le enviará una liga a una encuesta breve. Sus datos solo se usan para la vigilancia de la vacunación.</span></div>
         </div>
       </fieldset>
@@ -3741,6 +3741,7 @@ for (const id of ['jurisdiccion', 'munUnidad', 'clues', 'entidad', 'municipio', 
       if (u) { CB.jurisdiccion.fijar(u.jurisdiccion, true); CB.munUnidad.fijar(u.municipio, true); }
     }
     actualizarTodo();
+    if (id === 'municipio') sugerirLocalidad();
   });
 }
 CB.clues.input.addEventListener('input', () => {
@@ -3815,6 +3816,18 @@ function localidadPorNombre(nombres) {
   return halladas.size === 1 ? [...halladas][0] : null;
 }
 
+/** Propone la localidad (por la colonia; si no, la cabecera municipal) sin pisar una elegida a mano. */
+function sugerirLocalidad(colonias) {
+  if (CB.localidad.valor && CB.localidad.valor !== frm.dataset.localidadSugerida) return;
+  const e = CB.entidad.valor, m = CB.municipio.valor;
+  const l = localidadPorNombre(colonias || [frm.colonia.value]) ||
+    GEO.lista.find(x => x.entidad === e && x.municipio === m && x.clave.slice(5) === '0001');
+  const etiqueta = l ? l.etiqueta : '';
+  frm.dataset.localidadSugerida = etiqueta;
+  CB.localidad.fijar(etiqueta, true);
+  actualizarDom();
+}
+
 function actualizarDom() {
   const A = GEO.lista;
   const e = CB.entidad.valor, m = CB.municipio.valor;
@@ -3834,11 +3847,12 @@ function actualizarDom() {
 function ayudaGeo(l) {
   const el = $('#geoAyuda');
   if (!l) { el.textContent = CB.municipio.valor ? 'Elija la localidad INEGI (por nombre o por su clave).' : ''; return; }
+  const sugerida = CB.localidad.valor === frm.dataset.localidadSugerida ? ' Localidad sugerida: cámbiela si no corresponde.' : '';
   const base = `Clave de localidad ${l.clave} (entidad ${l.clave.slice(0, 2)} · municipio ${l.clave.slice(2, 5)} · localidad ${l.clave.slice(5)})`;
-  if (l.agebs.length <= 1) { el.textContent = base + (l.agebs.length ? ` · AGEB ${l.agebs[0]} (único).` : '.'); return; }
-  if (CB.ageb.valor) { el.textContent = base + ` · AGEB ${CB.ageb.valor}.`; return; }
-  if (GEO.porCalle) { el.textContent = base + ` · La calle pasa por ${GEO.porCalle.agebs.length} AGEB: elija uno.`; return; }
-  el.textContent = base + ` · Tiene ${l.agebs.length} AGEB: escriba la calle para identificarlo.`;
+  if (l.agebs.length <= 1) { el.textContent = base + (l.agebs.length ? ` · AGEB ${l.agebs[0]} (único).` : '.') + sugerida; return; }
+  if (CB.ageb.valor) { el.textContent = base + ` · AGEB ${CB.ageb.valor}.` + sugerida; return; }
+  if (GEO.porCalle) { el.textContent = base + ` · La calle pasa por ${GEO.porCalle.agebs.length} AGEB: elija uno. Si no lo sabe, déjelo vacío.` + sugerida; return; }
+  el.textContent = base + ` · Tiene ${l.agebs.length} AGEB: escriba la calle para identificarlo. Si no lo sabe, déjelo vacío.` + sugerida;
 }
 
 /** Calles INEGI de la localidad (solo si tiene varios AGEB); se piden una vez. */
@@ -3940,6 +3954,14 @@ const anexoDe = edad => edad <= 9 ? '1-A' : edad <= 19 ? '1-B' : '1-C';
 function aplicarReglas() {
   const r = CapturaCENSIA.reglasPersona(
     { sexo: frm.sexo.value, fechaNacimiento: frm.fechaNacimiento.value }, new Date());
+  // Hora y orden de nacimiento solo se preguntan antes del año (o si ya traen dato).
+  const recienNacido = r.edad === 0 || frm.nombrePendiente.checked;
+  document.querySelectorAll('#frm .solo-rn').forEach(c => {
+    c.style.display = recienNacido || c.querySelector('input').value ? '' : 'none';
+  });
+  const menor = r.edad !== null && r.edad < 18;
+  frm.sexo.options[1].text = menor ? 'Niño' : 'Hombre';
+  frm.sexo.options[2].text = menor ? 'Niña' : 'Mujer';
   frm.embarazada.closest('.campo').style.display = r.preguntarEmbarazo ? '' : 'none';
   if (!r.preguntarEmbarazo) {
     frm.embarazada.value = 'NO';
@@ -4268,6 +4290,7 @@ function nuevo(conservarMensaje = false) {
   cerrarCamara();
   frm.reset();
   delete frm.dataset.localidadCapturada;
+  delete frm.dataset.localidadSugerida;
   $('#localidadHistorica').textContent = '';
   delete frm.dataset.indigenaAntes;
   $('#indigenaAntes').textContent = '';
@@ -5342,9 +5365,7 @@ async function alCambiarCP() {
     frm.colonia.value = colonias.length === 1 ? colonias[0] : '';
     m.className = 'ayuda ok';
     m.textContent = `✓ ${r.municipio}, ${r.estado} · ${colonias.length} colonia(s)` + (!ent || !mun ? ' · Seleccione entidad/municipio del catálogo manualmente' : '');
-    // Localidad sugerida por las colonias del CP (si apuntan a una sola); si no, se elige.
-    const sugerida = localidadPorNombre(frm.colonia.value ? [frm.colonia.value] : colonias);
-    if (sugerida) CB.localidad.fijar(sugerida.etiqueta, true);
+    sugerirLocalidad(frm.colonia.value ? [frm.colonia.value] : colonias);
     actualizarDom();
     frm.colonia.focus();
   } catch (e) {
@@ -5355,14 +5376,11 @@ async function alCambiarCP() {
   }
 }
 frm.cp.addEventListener('input', alCambiarCP);
-frm.colonia.addEventListener('change', () => {
-  if (CB.localidad.valor) return;
-  const sugerida = localidadPorNombre([frm.colonia.value]);
-  if (sugerida) { CB.localidad.fijar(sugerida.etiqueta, true); actualizarDom(); }
-});
+frm.colonia.addEventListener('change', () => sugerirLocalidad());
 frm.nombrePendiente.addEventListener('change', () => {
   frm.nombre.required = !frm.nombrePendiente.checked;
   if (frm.nombrePendiente.checked && !frm.curp.value.trim()) frm.curp.value = 'SIN CURP';
+  aplicarReglas();
 });
 
 ['change', 'input'].forEach(ev => $('#vacunas').addEventListener(ev, e => {

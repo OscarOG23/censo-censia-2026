@@ -87,7 +87,7 @@
       <label class="campo">Nombre(s) <input name="nombre" autocomplete="given-name" required></label>
       <label class="op"><input type="checkbox" id="nombrePendiente"> Recién nacido: nombre pendiente de asignación</label>
       <label class="campo">Fecha de nacimiento <input type="date" name="fechaNacimiento" id="nac" required></label>
-      <label class="campo">Sexo <select name="sexo" id="sexo" required><option value="">—</option><option value="H">Niño / hombre</option><option value="M">Niña / mujer</option></select></label>
+      <label class="campo">Sexo <select name="sexo" id="sexo" required><option value="">—</option><option value="H">Hombre</option><option value="M">Mujer</option></select></label>
       <label class="campo">Teléfono celular (10 dígitos) <input type="tel" name="telefono" inputmode="numeric" maxlength="10" autocomplete="tel-national"></label>
       <label class="campo">Servicio de salud que tiene
         <select name="derechohabiencia"><option>IMSS</option><option>ISSSTE</option><option selected>IMSS-BIENESTAR</option><option>OTRA</option><option>NINGUNA</option></select></label>
@@ -98,8 +98,8 @@
       <h2>Mamá, papá o tutor (menor de 18 años)</h2>
       <label class="campo">Nombre completo <input name="acompNombre"></label>
       <label class="campo">CURP de mamá, papá o tutor, si la tiene <input name="acompCurp" maxlength="18" autocomplete="off" spellcheck="false"></label>
-      <label class="campo">En nacimiento múltiple, orden de nacimiento <select name="ordenNacimiento"><option value="">No corresponde / no se conoce</option><option value="1">Primero</option><option value="2">Segundo</option><option value="3">Tercero</option><option value="4">Cuarto</option><option value="5">Quinto</option></select></label>
-      <label class="campo">Hora de nacimiento, si la conoce <input type="time" name="horaNacimiento"></label>
+      <label class="campo solo-rn oculto">En nacimiento múltiple, orden de nacimiento <select name="ordenNacimiento"><option value="">No corresponde / no se conoce</option><option value="1">Primero</option><option value="2">Segundo</option><option value="3">Tercero</option><option value="4">Cuarto</option><option value="5">Quinto</option></select></label>
+      <label class="campo solo-rn oculto">Hora de nacimiento, si la conoce <input type="time" name="horaNacimiento"></label>
       <label class="campo">Parentesco <select name="parentesco"><option value="">—</option><option value="MADRE">Madre</option><option value="PADRE">Padre</option>
         <option value="ABUELO(A)">Abuelo(a)</option><option value="TÍO(A)">Tío(a)</option><option value="TUTOR">Tutor</option><option value="OTRO">Otro</option></select></label>
     </div>
@@ -415,6 +415,11 @@ function edad(iso) {
 function reglas() {
   const e = edad($('#nac').value);
   $('#tutor').classList.toggle('oculto', !(e !== null && e < 18));
+  document.querySelectorAll('.solo-rn').forEach(c => c.classList.toggle('oculto', e !== 0));
+  if (e !== 0) document.querySelectorAll('.solo-rn select, .solo-rn input').forEach(c => { c.value = ''; });
+  const menor = e !== null && e < 18;
+  $('#sexo').options[1].text = menor ? 'Niño' : 'Hombre';
+  $('#sexo').options[2].text = menor ? 'Niña' : 'Mujer';
   const puede = $('#sexo').value === 'M' && e !== null && e >= 10 && e <= 59;
   $('#embarazo').classList.toggle('oculto', !puede);
   if (!puede) $('#embarazada').checked = false;
