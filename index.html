@@ -139,6 +139,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         <button class="btn sec" type="button" id="btnOtraPersona">‹ Buscar otra persona</button>
         <div id="expCabecera"></div>
         <div id="expEmbarazo"></div>
+        <div id="expCartilla"></div>
         <div class="exp-acciones solo-captura">
           <button class="btn" type="button" id="btnNuevaDosis">Registrar vacuna aplicada hoy</button>
           <button class="btn sec" type="button" id="btnNuevaPrevia">Agregar dosis previa (cartilla)</button>
@@ -342,6 +343,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         .exp-emb.neutro { background:var(--brand-soft); border-color:var(--borde); color:var(--ink); }
         .exp-emb > span { flex:1 1 200px; } .exp-emb b { font-size:14px; }
         .exp-emb .btn { min-height:44px; padding:8px 14px; }
+        .exp-cart { margin:0 0 12px; padding:12px 14px; border:1px solid var(--borde); border-radius:12px; background:var(--brand-soft); color:var(--ink); font-size:13px; }
+        .exp-cart h4 { margin:0 0 6px; font-size:14px; } .exp-cart .hist { margin-bottom:8px; }
+        .exp-cart .cart-sug { margin:6px 0 10px; font-weight:700; }
+        .exp-cart .cart-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px 12px; align-items:end; }
+        .exp-cart .cart-form .btn { min-height:44px; padding:8px 14px; }
+        .exp-cart .anulada { text-decoration:line-through; opacity:.7; }
         .exp-emb .campo { flex:1 1 180px; }
         #fsExpediente h4 { margin:20px 0 6px; font-size:15px; }
         .cart-fila { margin-bottom:8px; padding:10px 12px; border:1px solid var(--borde); border-radius:12px; background:white; }
@@ -541,6 +548,10 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         con indígenas, afromexicanos y migrantes, y genera el CSV para revisión y carga. Las dosis que no encajan en el formato se listan para corregirlas antes de entregar.</p>
       <button class="btn sec" type="button" id="btnSis" onclick="informeSis()">Informe SIS de biológicos</button>
       <div id="sisResultado" hidden></div>
+      <hr>
+      <p class="hint">Censo mensual de Cartillas Nacionales de Salud: usa la unidad y el mes del informe SIS de arriba y genera el Excel con las entregas vigentes de ese mes.</p>
+      <button class="btn sec" type="button" id="btnCensoCart">Censo de cartillas (Excel)</button>
+      <div id="censoCartRes" hidden></div>
       <div id="impMsg" class="msg" role="status" aria-live="polite"></div>
       <ul id="impAvisos" class="hint"></ul>
       <div id="impConteo" class="tabla-wrap" hidden></div>
@@ -1314,6 +1325,21 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
   };
   const CAUSALIDAD = { A1: [223, 224], A2: [223, 225], A3: [223, 226], B: [227], C: [228], D: [229], E: [230] };
 
+  // Claves de entidad de la CURP (posiciones 12 y 13) con el nombre de la lista de la máscara (hoja Curp).
+  const ENTIDAD_CURP = { AS: 'AGUASCALIENTES', BC: 'BAJA CALIFORNIA', BS: 'BAJA CALIFORNIA SUR', CC: 'CAMPECHE', CS: 'CHIAPAS', CH: 'CHIHUAHUA',
+    CL: 'COAHUILA', CM: 'COLIMA', DF: 'DISTRITO FEDERAL', NE: 'EXTRANJERO', DG: 'DURANGO', GT: 'GUANAJUATO', GR: 'GUERRERO', HG: 'HIDALGO',
+    JC: 'JALISCO', MC: 'MEXICO', MN: 'MICHOACAN', MS: 'MORELOS', NT: 'NAYARIT', NL: 'NUEVO LEON', OC: 'OAXACA', PL: 'PUEBLA', QT: 'QUERETARO',
+    QR: 'QUINTANA ROO', SP: 'SAN LUIS POTOSI', SL: 'SINALOA', SR: 'SONORA', TC: 'TABASCO', TS: 'TAMAULIPAS', TL: 'TLAXCALA', VZ: 'VERACRUZ',
+    YN: 'YUCATÁN', ZS: 'ZACATECAS' };
+
+  /** Lo que la CURP dice por sí sola: entidad de nacimiento y, si nació en México, nacionalidad y país de origen. */
+  function desdeCurp(curp) {
+    const m = norm(curp).match(/^[A-Z]{4}\d{6}[HMX]([A-Z]{2})[A-Z0-9]{5}$/);
+    const entidad = m && ENTIDAD_CURP[m[1]];
+    if (!entidad) return {};
+    return entidad === 'EXTRANJERO' ? { 15: entidad } : { 15: entidad, 26: 'MEXICO', 27: 'MEXICO' };
+  }
+
   /** Valores iniciales {columna: texto}. fuentes = { persona, dosis[], reporte, unidad{nombre,clues,estado,jurisdiccion,municipio,institucion}, conMismoLote, hoy } */
   function prellenar({ persona: p, dosis, reporte: r, unidad: u, conMismoLote, hoy }) {
     const v = {};
@@ -1322,6 +1348,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     fijar(1, r.id);
     if (inicio) fijar(2, semanaEpi(inicio));
     if (p.curp !== 'SIN CURP') fijar(5, p.curp);
+    Object.assign(v, desdeCurp(p.curp));
+    if (p.estatusMigratorio) fijar(25, SI);
+    fijar(54, NO);  // la dosis del reporte se aplicó en una unidad de la jurisdicción
     fijar(6, p.paterno); fijar(7, p.materno); fijar(8, p.nombre); fijar(9, p.fechaNacimiento);
     if (esISO(p.fechaNacimiento) && inicio) {
       const e = edadCompleta(p.fechaNacimiento, inicio);
@@ -1346,6 +1375,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       fijar(VAC_COLS.dosis + i, dosisMascara(d.dosis));
       fijar(VAC_COLS.fecha + i, d.fecha);
       if (nombre === 'OTRAS') fijar(VAC_COLS.denominacion + i, String(d.vacuna).toUpperCase());
+      if (d.producto) fijar(VAC_COLS.denominacion + i, String(d.producto).toUpperCase());
       fijar(VAC_COLS.lote + i, d.lote);
       fijar(VAC_COLS.caducidad + i, d.caducidad);
       fijar(VAC_COLS.via + i, viaSugerida(nombre, d.vacuna));
@@ -1411,7 +1441,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     return e;
   }
 
-  return { SECCIONES, CAMPOS, TOTAL_COLUMNAS, VACUNAS, semanaEpi, edadCompleta, vacunaMascara, dosisMascara, prellenar, fila, faltantes, fechaMascara };
+  return { SECCIONES, CAMPOS, TOTAL_COLUMNAS, VACUNAS, semanaEpi, edadCompleta, vacunaMascara, dosisMascara, prellenar, desdeCurp, fila, faltantes, fechaMascara };
 });
 
 /* Llena el estudio de ESAVI sobre el fondo oficial (plantilla/esavi.py) usando mapa_esavi.json.
@@ -2249,6 +2279,192 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
 
 <!-- GENERADO por motor/empaquetar.js — no editar a mano. -->
 <script>
+/* Cartilla Nacional de Salud: tipo según edad y sexo, motivo sugerido y validación de una entrega.
+ * La edad se calcula comparando cadenas yyyy-MM-dd (sin Date).
+ * Apps Script: global CartillasCENSIA; Node: module.exports.
+ */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica(raiz, require('./sis.js'));
+  else raiz.CartillasCENSIA = fabrica(raiz, null);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (raiz, sisModulo) {
+  'use strict';
+  // Leyenda oficial (pie de la plantilla del censo): motivo NU/CE/RP/RE (O requiere texto libre y no se ofrece).
+  const MOTIVOS = [
+    { id: 'PRIMERA_VEZ', codigo: 'NU', texto: 'Primera vez (nuevo usuario)' },
+    { id: 'CAMBIO_EDAD', codigo: 'CE', texto: 'Cambio por grupo de edad' },
+    { id: 'REPOSICION', codigo: 'RP', texto: 'Reposición por extravío o deterioro' },
+    { id: 'REPOSICION_EDAD', codigo: 'RE', texto: 'Reposición por edad' },
+  ];
+  const TIPOS = [
+    { id: 'N', texto: 'Niña/o' }, { id: 'A', texto: 'Adolescente' }, { id: 'M', texto: 'Mujer' },
+    { id: 'H', texto: 'Hombre' }, { id: 'AM', texto: 'Adulto mayor' },
+  ];
+  const SERVICIOS = [
+    { id: 'PS', texto: 'Promoción de la salud' }, { id: 'V', texto: 'Vacunación / medicina preventiva' },
+    { id: 'E', texto: 'Enfermería' }, { id: 'SM', texto: 'Servicio médico' }, { id: 'O', texto: 'Otros' },
+  ];
+  const DISCAPACIDADES = [
+    { id: 'NO', texto: 'Ninguna' }, { id: 'FM', texto: 'Funciones mentales' }, { id: 'FS', texto: 'Funciones sensoriales y dolor' },
+    { id: 'FV', texto: 'Funciones de la voz y el habla' }, { id: 'FN', texto: 'Relacionadas con el movimiento' }, { id: 'O', texto: 'Otra' },
+  ];
+  const MIGRANTES = [
+    { id: 'IM', texto: 'Intermunicipal' }, { id: 'IE', texto: 'Interestatal' }, { id: 'C', texto: 'Conacional' },
+    { id: 'RP', texto: 'Repatriado' }, { id: 'I', texto: 'Internacional' },
+  ];
+  const estaEn = (lista, v) => lista.some((x) => x.id === v);
+  const FECHA = /^\d{4}-\d{2}-\d{2}$/;
+
+  function anios(nac, fecha) {
+    let a = Number(fecha.slice(0, 4)) - Number(nac.slice(0, 4));
+    if (fecha.slice(5) < nac.slice(5)) a--;
+    return a;
+  }
+
+  function tipoCartilla(fechaNac, sexo, fecha) {
+    if (!FECHA.test(fechaNac || '') || !FECHA.test(fecha || '') || fechaNac > fecha) return '';
+    const e = anios(fechaNac, fecha);
+    if (e < 10) return 'N';
+    if (e < 20) return 'A';
+    if (e >= 60) return 'AM';
+    return sexo === 'M' || sexo === 'H' ? sexo : '';
+  }
+
+  function motivoSugerido(fechaNac, sexo, fecha, entregas) {
+    const tipo = tipoCartilla(fechaNac, sexo, fecha);
+    // Sin ninguna entrega previa solo un niño/a (tipo N) es primera vez; en otras edades se elige el motivo.
+    if (!entregas || !entregas.length) return { tipo, motivo: tipo === 'N' ? 'PRIMERA_VEZ' : '' };
+    const ultima = entregas.reduce((a, b) => (b.fecha > a.fecha ? b : a));
+    return { tipo, motivo: ultima.tipo !== tipo ? 'CAMBIO_EDAD' : '' };
+  }
+
+  function validarEntrega(persona, e, hoy) {
+    if (!FECHA.test(persona.fechaNacimiento || '')) return 'La persona no tiene fecha de nacimiento.';
+    if (persona.sexo !== 'H' && persona.sexo !== 'M') return 'La persona no tiene sexo registrado.';
+    if (!FECHA.test(e.fecha || '')) return 'La fecha de entrega no es válida.';
+    if (e.fecha > hoy) return 'La fecha de entrega no puede ser futura.';
+    if (e.fecha < persona.fechaNacimiento) return 'La fecha de entrega es anterior al nacimiento.';
+    if (!MOTIVOS.some((m) => m.id === e.motivo)) return 'Elige un motivo de entrega válido.';
+    const a = Number(e.anioImpresion);
+    if (e.anioImpresion === '' || e.anioImpresion == null || !Number.isInteger(a) || a < 2000 || a > Number(hoy.slice(0, 4))) {
+      return 'El año de impresión debe estar entre 2000 y el año actual.';
+    }
+    if (e.infoUso !== 'SI' && e.infoUso !== 'NO') return 'Indica SI o NO en información de uso.';
+    if (!estaEn(DISCAPACIDADES, e.discapacidad)) return 'Elige la discapacidad (NO, FM, FS, FV, FN u O).';
+    if (e.servicio !== undefined && e.servicio !== '' && !estaEn(SERVICIOS, e.servicio)) return 'Elige un servicio que entrega la cartilla válido.';
+    if (e.tipoProcedencia !== undefined && e.tipoProcedencia !== '' && !estaEn(MIGRANTES, e.tipoProcedencia)) return 'Elige un tipo de migrante válido.';
+    return '';
+  }
+
+  /* ---- Censo mensual (Excel): llenado de la plantilla, hoja «Hoja1» ---- */
+  const PRIMERA_FILA = 17, ULTIMA_FILA = 305;
+  const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  const sis = () => sisModulo || raiz.SisCENSIA;
+
+  function filaCenso(xmlFila, r, f) {
+    // Sin caracteres de control (no válidos en XML); un número no finito jamás se escribe.
+    const poner = (col, v) => {
+      if (typeof v === 'number' && !isFinite(v)) throw new Error('Valor numérico no válido en ' + col + r);
+      xmlFila = sis().ponerCelda(xmlFila, col + r, typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '') : v);
+    };
+    const hay = v => v !== undefined && v !== null && String(v).trim() !== '';
+    const f1 = String(f.fecha), nac = String(f.fechaNacimiento);
+    poner('A', Number(f1.slice(8, 10))); poner('B', Number(f1.slice(5, 7))); poner('C', Number(f1.slice(0, 4)));
+    poner('D', hay(f.nombre) ? String(f.nombre).trim() : 'R/N');
+    if (hay(f.paterno)) poner('E', String(f.paterno).trim());
+    if (hay(f.materno)) poner('F', String(f.materno).trim());
+    const curp = String(f.curp || '').trim();
+    poner('G', !curp || curp.toUpperCase() === 'SIN CURP' ? 'N/A' : curp);
+    poner('H', Number(nac.slice(8, 10))); poner('I', Number(nac.slice(5, 7))); poner('J', Number(nac.slice(2, 4)) < 10 ? nac.slice(2, 4) : Number(nac.slice(2, 4)));
+    poner(f.sexo === 'H' ? 'K' : 'L', 'X');
+    poner('M', f.tipo);
+    poner('R', f.motivoCodigo);
+    poner('V', Number(f.anioImpresion));
+    poner('AB', hay(f.servicio) ? f.servicio : 'V');
+    poner(f.infoUso === 'SI' ? 'AF' : 'AG', f.infoUso === 'SI' ? 'SI' : 'NO');
+    poner('AH', hay(f.discapacidad) ? String(f.discapacidad) : 'NO');
+    [['AM', 'AN', f.embarazada], ['AP', 'AQ', f.indigena], ['AS', 'AT', f.migrante]].forEach(([si, no, v]) => {
+      if (v === 'SI') poner(si, 'SI'); else poner(no, 'NO');
+    });
+    if (hay(f.tipoProcedencia)) poner('AW', String(f.tipoProcedencia));
+    if (hay(f.procedencia)) poner('AX', String(f.procedencia));
+    return xmlFila;
+  }
+
+  /**
+   * Inserta n renglones vacíos (clon del 305, con sus estilos y combinaciones horizontales) tras el 305,
+   * desplaza n lugares todo lo posterior (renglones, celdas, combinaciones, dimensión) y alarga las
+   * combinaciones verticales que terminan en el 305.
+   */
+  function ampliarFilas(xml, n) {
+    const ini = xml.indexOf('<sheetData>') + '<sheetData>'.length, fin = xml.indexOf('</sheetData>');
+    const numero = fila => Number(/<row\b[^>]*\br="(\d+)"/.exec(fila)[1]);
+    const mover = (fila, nuevo) => fila.replace(/<row\b([^>]*)\br="\d+"/, '<row$1r="' + nuevo + '"')
+      .replace(/<c\b([^>]*)\br="([A-Z]+)\d+"/g, (m, atr, col) => '<c' + atr + 'r="' + col + nuevo + '"');
+    const filas = xml.slice(ini, fin).match(/<row\b[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g);
+    const base = filas.find(f => numero(f) === ULTIMA_FILA);
+    const salida = [];
+    filas.forEach(f => {
+      const r = numero(f);
+      if (r <= ULTIMA_FILA) salida.push(f);
+      if (r === ULTIMA_FILA) for (let i = 1; i <= n; i++) salida.push(mover(base, ULTIMA_FILA + i));
+      if (r > ULTIMA_FILA) salida.push(mover(f, r + n));
+    });
+    const celdas = xml.slice(fin).match(/<mergeCell ref="[^"]+"\/>/g) || [];
+    const nuevas = [];
+    const mergeados = celdas.map(m => {
+      const ref = /ref="([^"]+)"/.exec(m)[1];
+      const [a1, a2] = ref.split(':');
+      const [, c1, r1] = /([A-Z]+)(\d+)/.exec(a1), [, c2, r2] = /([A-Z]+)(\d+)/.exec(a2);
+      if (r1 === r2 && Number(r1) === ULTIMA_FILA) for (let i = 1; i <= n; i++) nuevas.push('<mergeCell ref="' + c1 + (ULTIMA_FILA + i) + ':' + c2 + (ULTIMA_FILA + i) + '"/>');
+      if (Number(r1) > ULTIMA_FILA) return '<mergeCell ref="' + c1 + (Number(r1) + n) + ':' + c2 + (Number(r2) + n) + '"/>';
+      if (r1 !== r2 && Number(r2) === ULTIMA_FILA) return '<mergeCell ref="' + c1 + r1 + ':' + c2 + (ULTIMA_FILA + n) + '"/>';
+      return m;
+    });
+    const todas = mergeados.concat(nuevas);
+    let cola = xml.slice(fin);
+    const a = cola.indexOf('<mergeCells'), b = cola.indexOf('</mergeCells>') + '</mergeCells>'.length;
+    cola = cola.slice(0, a) + '<mergeCells count="' + todas.length + '">' + todas.join('') + '</mergeCells>' + cola.slice(b);
+    let cabeza = xml.slice(0, ini).replace(/<dimension ref="([A-Z]+\d+):([A-Z]+)(\d+)"\/>/, (m, p, c, r) => '<dimension ref="' + p + ':' + c + (Number(r) + n) + '"/>');
+    return cabeza + salida.join('') + cola;
+  }
+
+  /** Dibujo (logos): la imagen del pie se ancla bajo el último renglón de datos; se baja n renglones. */
+  function desplazarDibujo(xml, n) {
+    return xml.replace(/<xdr:row>(\d+)<\/xdr:row>/g, (m, r) => (Number(r) >= ULTIMA_FILA ? '<xdr:row>' + (Number(r) + n) + '</xdr:row>' : m));
+  }
+
+  /**
+   * enc = { jurisdiccion, municipio, localidad, unidad, clues, mes: 'yyyy-MM', entrega: 'yyyy-MM-dd' }; filas ya ordenadas.
+   * Devuelve el XML de «Hoja1» lleno. Para más de 289 filas amplía la tabla.
+   */
+  function llenarCenso(xml, enc, filas) {
+    const p = sis().ponerCelda;
+    const extra = Math.max(0, filas.length - (ULTIMA_FILA - PRIMERA_FILA + 1));
+    if (extra) xml = ampliarFilas(xml, extra);
+    const anio = Number(enc.mes.slice(0, 4)), mes = Number(enc.mes.slice(5, 7));
+    const ultimo = new Date(Date.UTC(anio, mes, 0)).getUTCDate();
+    const mesTxt = MESES[mes - 1];
+    const entrega = MESES[Number(enc.entrega.slice(5, 7)) - 1] + ' ' + enc.entrega.slice(0, 4);
+    [['D6', 'MÉXICO'], ['M6', 'Jurisdicción sanitaria: ' + (enc.jurisdiccion || '')], ['AC6', 'Municipio: ' + (enc.municipio || '')],
+      ['AP6', 'Localidad: ' + (enc.localidad || '')], ['F8', enc.unidad || ''], ['AP8', 'CLUES: ' + enc.clues],
+      ['A10', 'Mes y año de reporte: ' + mesTxt + ' ' + anio],
+      ['K11', 'Periodo de corte de información:  del: 01 al ' + ultimo + ' de ' + mesTxt + ' de ' + anio],
+      ['AN11', 'Fecha de entrega:  ' + entrega]].forEach(([ref, v]) => { xml = p(xml, ref, v); });
+    const re = r => new RegExp('<row\\b[^>]*\\br="' + r + '"[^>]*?(?:/>|>[\\s\\S]*?</row>)');
+    filas.forEach((f, i) => {
+      const r = PRIMERA_FILA + i, m = re(r).exec(xml);
+      xml = xml.slice(0, m.index) + filaCenso(m[0], r, f) + xml.slice(m.index + m[0].length);
+    });
+    return xml;
+  }
+
+  return { MOTIVOS, TIPOS, SERVICIOS, DISCAPACIDADES, MIGRANTES, tipoCartilla, motivoSugerido, validarEntrega, PRIMERA_FILA, ULTIMA_FILA, llenarCenso, desplazarDibujo };
+});
+
+</script>
+
+<!-- GENERADO por motor/empaquetar.js — no editar a mano. -->
+<script>
 /* Campaña invernal México 2026–2027. Cotejo visual: documento CENSIA, pp. 9–11, 24–25, 31–33 y enmienda p.40.
  * No constituye indicación automática de vacunación. La clasificación mide dosis ya aplicadas.
  */
@@ -2853,6 +3069,7 @@ function pintarExpediente() {
       ${estado}
       ${p.estadoRegistro === 'POR CONFIRMAR' ? '<span class="etq PENDIENTE">Se registró sola: revise y confirme sus datos</span>' : ''}</div>`;
   $('#expEmbarazo').innerHTML = pintarEmbarazo(captura);
+  $('#expCartilla').innerHTML = pintarCartillaNacional(captura);
   $('#expFaltan').innerHTML = pintarCartilla(captura);
   $('#expHistorial').innerHTML = EXP.vacunas.length
     ? `<ul class="hist">${EXP.vacunas.slice().reverse().map(v => `<li><div><b>${esc(v.vacuna)} (${esc(v.dosis)})</b>
@@ -2865,6 +3082,92 @@ function pintarExpediente() {
   $('#expEsavi').innerHTML = EXP.esavi.length
     ? '<h4>ESAVI</h4>' + EXP.esavi.map(e => `<p>${esc(e.id)} · ${esc(e.fechaReporte)} · ${e.grave === 'SI' ? '<b class="txt-err">GRAVE</b>' : 'no grave'} · ${esc(e.sintomas)} · ${esc(e.estatus)}</p>`).join('')
     : '';
+}
+
+/** Cartilla Nacional de Salud (la tarjeta impresa): historial de entregas, sugerencia y alta. No es el esquema de vacunación. */
+function pintarCartillaNacional(captura) {
+  if (!captura) return '';
+  SolicitudesCENSIA.iniciar('cartilla');  // una entrega ya confirmada no debe reutilizar su identificador
+  const miUnidad = CB.clues.valor;
+  const motivos = window.CartillasCENSIA ? CartillasCENSIA.MOTIVOS : [];
+  const nombreMotivo = id => (motivos.find(m => m.id === id) || {}).texto || id || '';
+  const sug = EXP.sugerenciaCartilla || { tipo: '', motivo: '' };
+  const hayVigentes = (EXP.entregasCartilla || []).some(e => e.estado !== 'ANULADA');
+  const textoSug = !sug.tipo ? 'No se puede sugerir: falta el sexo o la fecha de nacimiento'
+    : sug.motivo ? `Sugerido: tipo ${esc(sug.tipo)} · ${esc(nombreMotivo(sug.motivo))}`
+    : !hayVigentes ? `Sin entregas registradas (tipo ${esc(sug.tipo)}): elija el motivo`
+    : `Sugerido: ninguna entrega nueva (ya tiene la cartilla tipo ${esc(sug.tipo)} vigente)`;
+  const entregas = (EXP.entregasCartilla || []).slice().reverse();
+  const historial = entregas.length
+    ? `<ul class="hist">${entregas.map(e => `<li><div class="${e.estado === 'ANULADA' ? 'anulada' : ''}"><b>${fechaMx(e.fecha)} · Tipo ${esc(e.tipo)} · ${esc(nombreMotivo(e.motivo))}</b>
+        <span>Año de impresión ${esc(e.anioImpresion)} · ${esc(e.unidad || e.clues)}</span></div>
+        ${e.estado === 'ANULADA' ? `<span class="etq ATRASADA" title="${esc(e.motivoAnulacion)}">Anulada</span>`
+          : e.clues === miUnidad ? `<button class="btn sec" type="button" data-cart-anular="${esc(e.id)}">Anular</button>` : ''}</li>`).join('')}</ul>`
+    : '<p class="hint">Aún no tiene entregas de cartilla registradas.</p>';
+  const vacio = sug.motivo ? '' : '<option value="" selected>Elija el motivo…</option>';
+  const opciones = vacio + motivos.map(m => `<option value="${esc(m.id)}"${m.id === sug.motivo ? ' selected' : ''}>${esc(m.texto)}</option>`).join('');
+  const lista = (cat, sel, vacio) => (vacio ? `<option value="">${vacio}</option>` : '') +
+    cat.map(x => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.id)} · ${esc(x.texto)}</option>`).join('');
+  const tipoIni = window.CartillasCENSIA ? CartillasCENSIA.tipoCartilla(EXP.paciente.fechaNacimiento, EXP.paciente.sexo, hoyLocalISO()) : '';
+  const C = window.CartillasCENSIA || { TIPOS: [], SERVICIOS: [], DISCAPACIDADES: [], MIGRANTES: [] };
+  return `<div class="exp-cart"><h4>Cartilla Nacional de Salud</h4>${historial}
+    <p class="cart-sug">${textoSug}</p>
+    <div class="cart-form">
+      <div class="campo">Motivo <select id="cartMotivo">${opciones}</select></div>
+      <div class="campo">Fecha de entrega <input type="date" id="cartFecha" max="${hoyLocalISO()}" value="${hoyLocalISO()}"></div>
+      <div class="campo">Año de impresión <input type="number" id="cartAnio" inputmode="numeric" min="2000" max="${hoyLocalISO().slice(0, 4)}" placeholder="Ej. ${hoyLocalISO().slice(0, 4)}"></div>
+      <div class="campo">Tipo de cartilla <select id="cartTipo">${lista(C.TIPOS, tipoIni, tipoIni ? '' : 'Elija el tipo…')}</select></div>
+      <div class="campo">Servicio que entrega <select id="cartServicio">${lista(C.SERVICIOS, 'V')}</select></div>
+      <div class="campo">Información de uso <select id="cartInfoUso"><option value="SI">Sí</option><option value="NO">No</option></select></div>
+      <div class="campo">Discapacidad (CIF) <select id="cartDiscapacidad">${lista(C.DISCAPACIDADES, 'NO')}</select></div>
+      <div class="campo">Tipo de migrante (opcional) <select id="cartMigrante">${lista(C.MIGRANTES, '', 'No aplica')}</select></div>
+      <div class="campo">Procedencia (opcional) <input id="cartProcedencia" maxlength="120" autocomplete="off"></div>
+      <button class="btn" type="button" data-cart="registrar">Registrar entrega</button></div></div>`;
+}
+
+let CART_HUELLA = '';  // folio + datos del último envío: el identificador solo se reutiliza con exactamente lo mismo
+const esFalloDeRed = e => e instanceof TypeError || /Servidor no disponible|Failed to fetch|NetworkError|Load failed|Tiempo de espera/i.test((e && e.message) || '');
+
+async function accionCartilla(accion, id) {
+  const clues = CB.clues.valor;
+  if (!clues) return msgExp('Seleccione arriba su unidad', true);
+  const botones = document.querySelectorAll('#expCartilla button');
+  const bloquear = v => botones.forEach(b => { b.disabled = v; });
+  let guardada = false;
+  bloquear(true);
+  try {
+    if (accion === 'anular') {
+      const motivo = (prompt('Motivo de la anulación de esta entrega de cartilla:') || '').trim();
+      if (!motivo) return;
+      await llamar('cartillaEntregaAnular', id, { clues, motivo });
+      guardada = true;
+      await abrirExpediente(EXP.paciente.folio);
+      return msgExp('Entrega anulada');
+    }
+    if (!$('#cartMotivo').value) return msgExp('Elija el motivo de la entrega', true);
+    if (!$('#cartAnio').value) return msgExp('Escriba el año de impresión de la cartilla', true);
+    if (!$('#cartTipo').value) return msgExp('Elija el tipo de cartilla', true);
+    const folio = EXP.paciente.folio;
+    const datos = {
+      clues, fecha: $('#cartFecha').value, motivo: $('#cartMotivo').value, tipo: $('#cartTipo').value, servicio: $('#cartServicio').value,
+      anioImpresion: Number($('#cartAnio').value), infoUso: $('#cartInfoUso').value, discapacidad: $('#cartDiscapacidad').value,
+      tipoProcedencia: $('#cartMigrante').value, procedencia: $('#cartProcedencia').value.trim()
+    };
+    const huella = JSON.stringify([folio, datos]);
+    if (huella !== CART_HUELLA) SolicitudesCENSIA.nueva('cartilla');  // otro expediente u otros datos: identificador nuevo
+    CART_HUELLA = huella;
+    const carga = SolicitudesCENSIA.datos('cartilla', datos);
+    const r = await llamar('cartillaEntregaRegistrar', folio, carga);
+    guardada = true;
+    SolicitudesCENSIA.confirmar('cartilla', carga.requestId);
+    await abrirExpediente(folio);
+    msgExp('Entrega de cartilla registrada (' + r.id + ')');
+  } catch (e) {
+    if (guardada) msgExp('Entrega registrada; no se pudo recargar el expediente, ábralo de nuevo', true);
+    else msgExp(e.message + (esFalloDeRed(e) ? '. No se sabe si se guardó. Revise el historial y, si no aparece, vuelva a pulsar Registrar con los mismos datos' : ''), true);
+  } finally {
+    document.querySelectorAll('#expCartilla button').forEach(b => { b.disabled = false; });
+  }
 }
 
 async function accionEmbarazo(accion) {
@@ -3150,6 +3453,8 @@ $('#fsExpediente').addEventListener('click', async e => {
   if (ap) { const [v, d] = ap.dataset.aplicar.split('|'); return abrirFormDosis('APLICADA', v, d); }
   const pr = e.target.closest('button[data-previa]');
   if (pr) { const [v, d] = pr.dataset.previa.split('|'); return abrirFormDosis('PREVIA', v, d); }
+  const cart = e.target.closest('button[data-cart], button[data-cart-anular]');
+  if (cart) return accionCartilla(cart.dataset.cart || 'anular', cart.dataset.cartAnular);
   const emb = e.target.closest('button[data-emb]');
   if (emb) return accionEmbarazo(emb.dataset.emb);
   const q = e.target.closest('button[data-quitar]');
@@ -3160,6 +3465,15 @@ $('#fsExpediente').addEventListener('click', async e => {
       msgExp('Dosis quitada');
     } catch (err) { msgExp(err.message, true); }
   }
+});
+
+/** El tipo de cartilla sugerido sigue a la fecha de entrega elegida (una persona puede cambiar de grupo de edad). */
+document.addEventListener('change', e => {
+  if (!e.target || e.target.id !== 'cartFecha' || !window.CartillasCENSIA || !EXP || !EXP.paciente) return;
+  const t = CartillasCENSIA.tipoCartilla(EXP.paciente.fechaNacimiento, EXP.paciente.sexo, e.target.value), sel = $('#cartTipo');
+  if (!sel) return;
+  const vacio = sel.querySelector('option[value=""]');
+  if (t) { if (vacio) vacio.remove(); sel.value = t; } else { if (!vacio) sel.insertAdjacentHTML('afterbegin', '<option value="">Elija el tipo…</option>'); sel.value = ''; }
 });
 
 /* ---------- Usuarios (solo región) ---------- */
@@ -4172,6 +4486,27 @@ async function informeSis() {
     msgImp('Informe SIS listo: revise los pendientes antes de entregar el CSV.');
   } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
 }
+
+/** Censo mensual de cartillas: Excel con las entregas vigentes del mes; lista las que no entraron. */
+$('#btnCensoCart').addEventListener('click', async () => {
+  const clues = CBI.impClues.valor, mes = $('#sisMes').value;
+  if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
+  if (!mes) return msgImp('Indique el mes (el mismo campo del informe SIS)', true);
+  const btn = $('#btnCensoCart'), caja = $('#censoCartRes');
+  btn.disabled = true; caja.hidden = true; caja.innerHTML = '';
+  msgImp('Generando el censo de cartillas…');
+  try {
+    const x = await llamar('generarExcelCensoCartillas', { clues, mes });
+    descargarArchivo(Uint8Array.from(atob(x.base64), c => c.charCodeAt(0)), x.nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    const exc = x.excluidas || [];
+    msgImp(`Censo listo: ${x.entregas} ${x.entregas === 1 ? 'entrega' : 'entregas'}${exc.length ? `; ${exc.length} por revisar` : ''}.`);
+    if (exc.length) {
+      caja.hidden = false;
+      caja.innerHTML = `<p class="hint"><b>Por revisar</b> (no entraron al censo):</p><ul class="hint">` +
+        exc.map(p => `<li>${esc(p.id)}${p.folio ? ' · ' + esc(p.folio) : ''}${p.fecha ? ' · ' + esc(fechaMx(p.fecha)) : ''}: ${esc(p.motivo)}</li>`).join('') + '</ul>';
+    }
+  } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
+});
 
 /** Dosis aplicadas en la unidad en el periodo (sin previas), por vacuna y dosis. */
 async function contarDosisAplicadas() {
