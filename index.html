@@ -171,7 +171,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
               </div>
               <button class="btn sec" type="button" id="apAgregar">Agregar a la lista</button>
             </div>
-            <div class="campo dx-previa">Fuente <select id="dxFuente"><option value="">Seleccione…</option><option value="CARTILLA">Confirmada mediante cartilla</option><option value="REFERIDA">Referida por paciente o tutor</option></select></div>
+            <p class="campo ancho dx-previa hint" id="dxFuenteTxt" role="status"></p>
             <div class="campo dx-previa">Lugar donde se aplicó (si lo conoce) <input id="dxLugarP" placeholder="Otra unidad, jornada o desconocido"></div>
             <div class="campo dx-previa">Lote de esa dosis (opcional) <input id="dxLoteP" autocomplete="off"><label class="hint"><input type="checkbox" id="dxLotePNc"> No consta</label></div>
             <div class="campo dx-previa">Caducidad de esa dosis (opcional) <input type="date" id="dxCadP"><label class="hint"><input type="checkbox" id="dxCadPNc"> No consta</label></div>
@@ -197,6 +197,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         <div id="expMsg" class="msg" role="status" aria-live="polite"></div>
         <h4>Cartilla de vacunación (esquema 2026)</h4>
         <p class="hint">Toque una dosis <b>atrasada</b> o que <b>le toca</b> para aplicarla hoy, o una que <b>falta registrar</b> para capturarla de su cartilla.</p>
+        <div id="expTemporada"></div>
         <div id="expFaltan"></div>
         <h4>Historial de vacunación (todas las unidades)</h4>
         <div id="expHistorial"></div>
@@ -397,6 +398,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         .seg-chips .etq { font-size:11px; letter-spacing:0; text-transform:none; }
         .etq.AL, .etq.COMPLETA { background:#e6f3ea; color:#1d5a35; }
         .etq.EN { background:#e3f2f1; color:#155e58; }
+        .exp-temporada { margin:6px 0 12px; padding:10px 14px; border:1px solid #cfe0ef; border-left:4px solid #1f5f99; border-radius:10px; background:#f3f8fc; }
         .seg-totales { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px; margin:6px 0 10px; }
         .seg-totales button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-height:58px; padding:8px 12px; border:1px solid var(--borde);
           border-radius:10px; background:#fff; font:inherit; font-size:11px; color:var(--muted); cursor:pointer; text-align:left; }
@@ -557,7 +559,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       <button class="btn" type="button" id="btnImprimir" onclick="imprimirAnexo()">Generar PDF</button>
       <button class="btn sec" type="button" id="btnConteo" onclick="contarDosisAplicadas()">Dosis aplicadas del periodo</button>
       <hr>
-      <div class="campo">Primer día del concentrado invernal (hasta 7 días) <input type="date" id="campDesde" min="2026-10-12" max="2027-04-02"></div>
+      <div class="grid">
+        <div class="campo">Concentrado invernal por <select id="campModo"><option value="semana">Semana (7 días)</option><option value="mes">Mes (por semanas)</option><option value="temporada">Toda la temporada (por meses)</option></select></div>
+        <div class="campo" id="campDesdeCampo">Primer día de la semana <input type="date" id="campDesde" min="2026-10-12" max="2027-04-02"></div>
+        <div class="campo" id="campMesCampo" hidden>Mes <input type="month" id="campMes" min="2026-10" max="2027-04"></div>
+      </div>
+      <p class="hint" id="campPista">Cada columna del formato es un día.</p>
       <p class="hint">Genera una copia del formato nacional aprobado, sin cambiar tamaño, colores ni columnas. Los antecedentes no cuentan como aplicaciones; los casos sin clasificación quedan en el reporte de calidad aparte.</p>
       <button class="btn sec" type="button" id="btnCampana">Generar Excel oficial de campaña</button>
       <hr>
@@ -2536,7 +2543,15 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
     return xml;
   }
 
-  return { MOTIVOS, TIPOS, SERVICIOS, DISCAPACIDADES, MIGRANTES, tipoCartilla, motivoSugerido, validarEntrega, PRIMERA_FILA, ULTIMA_FILA, llenarCenso, desplazarDibujo };
+  /** Respuestas de la revisión del día: la trae (MOSTRADA), tiene pero no la trae (DECLARADA) o no tiene (NINGUNA). */
+  const RESPUESTAS = ['MOSTRADA', 'DECLARADA', 'NINGUNA'];
+  /** Fuente de las dosis previas que se capturan hoy: solo la cartilla que trae hoy las confirma. */
+  function fuentePrevia(revisionHoy) {
+    const r = revisionHoy && revisionHoy.respuesta;
+    return r === 'MOSTRADA' ? 'CARTILLA' : RESPUESTAS.indexOf(r) > 0 ? 'REFERIDA' : '';
+  }
+
+  return { MOTIVOS, TIPOS, SERVICIOS, DISCAPACIDADES, MIGRANTES, RESPUESTAS, fuentePrevia, tipoCartilla, motivoSugerido, validarEntrega, PRIMERA_FILA, ULTIMA_FILA, llenarCenso, desplazarDibujo };
 });
 
 </script>
@@ -2696,22 +2711,86 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
     return { temporada: '2026-2027', total, clasificadas, pendientes, excluidas, porMarca,
       conciliado: total === clasificadas.length + pendientes.length, fuente: FUENTE };
   }
+  const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  const masDias = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  const dmy = iso => iso.split('-').reverse().join('/');
+  const finDeMes = (y, m) => masDias((m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0')) + '-01', -1);
+  const periodo = (desde, hasta, etiqueta) => ({ etiqueta: etiqueta || (desde === hasta ? dmy(desde) : dmy(desde) + ' AL ' + dmy(hasta)), desde, hasta });
+  /** Columnas del concentrado (el formato tiene 7): días de una semana, semanas (lunes a domingo) de un mes
+   * o meses de la temporada; siempre recortadas a la campaña. */
+  function periodosConcentrado(modo, valor) {
+    if (modo === 'semana') {
+      if (!fechaISO(valor) || valor < INICIO || valor > FIN) throw new Error('El primer día debe estar dentro de la campaña ' + dmy(INICIO) + ' a ' + dmy(FIN));
+      return Array.from({ length: 7 }, (_, i) => periodo(masDias(valor, i), masDias(valor, i)));
+    }
+    if (modo === 'mes') {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(valor || ''))) throw new Error('Indique el mes del concentrado');
+      const ultimo = finDeMes(Number(valor.slice(0, 4)), Number(valor.slice(5, 7)));
+      const desde = valor + '-01' < INICIO ? INICIO : valor + '-01', hasta = ultimo > FIN ? FIN : ultimo;
+      if (desde > hasta) throw new Error('El mes debe estar dentro de la campaña ' + dmy(INICIO) + ' a ' + dmy(FIN));
+      const cols = [];
+      for (let d = desde; d <= hasta;) {
+        const domingo = masDias(lunes(d), 6), h = domingo > hasta ? hasta : domingo;
+        cols.push(periodo(d, h));
+        d = masDias(h, 1);
+      }
+      return cols;
+    }
+    if (modo === 'temporada') {
+      const cols = [];
+      for (let d = INICIO; d <= FIN;) {
+        const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)), finMes = finDeMes(y, m);
+        const h = finMes > FIN ? FIN : finMes;
+        cols.push(periodo(d, h, MESES[m - 1] + ' ' + y));
+        d = masDias(h, 1);
+      }
+      return cols;
+    }
+    throw new Error('Periodo del concentrado no válido: semana, mes o temporada');
+  }
+  /** La temporada invernal se activa y desactiva sola con las fechas de la campaña cotejada. */
+  function temporadaInvernal(hoy) {
+    return { activa: fechaISO(hoy) && hoy >= INICIO && hoy <= FIN, temporada: '2026-2027', desde: INICIO, hasta: FIN };
+  }
+  /** Influenza y COVID de esta temporada: lo aplicado (aquí o previo) y la dosis que falta. Orientativo:
+   * fuera de los grupos por edad o embarazo, el personal confirma el factor de riesgo al aplicar. */
+  function estadoTemporada(persona, vacunas, hoy, opciones) {
+    if (!temporadaInvernal(hoy).activa || !persona) return null;
+    const meses = edadMeses(persona.fechaNacimiento, hoy);
+    if (meses === null) return null;
+    if (meses < 6) return [];
+    const o = opciones || {}, lista = vacunas || [];
+    const grupo = meses <= 59 || meses >= 720 ? 'EDAD' : o.embarazada ? 'EMBARAZO' : 'RIESGO';
+    const de = re => lista.filter(v => re.test(norm(v.vacuna)) && fechaISO(v.fecha));
+    const temporada = vs => vs.filter(v => v.fecha >= INICIO && v.fecha <= FIN);
+    const tiene = (vs, d) => vs.some(v => norm(v.dosis) === d);
+    const influ = de(/INFLU/), covid = de(/COVID/), influHoy = temporada(influ), covidHoy = temporada(covid);
+    // Influenza de primera vez en menores de 9 años: dos dosis en la misma temporada.
+    const primeraVez = meses < 108 && !influ.some(v => v.fecha < INICIO);
+    const faltaInflu = primeraVez ? (!tiene(influHoy, '1A') ? '1a' : !tiene(influHoy, '2A') ? '2a' : '') : influHoy.length ? '' : 'ANUAL';
+    const faltaCovid = meses <= 59 ? (!tiene(covid, '1A') ? '1a' : !tiene(covid, '2A') ? '2a' : '') : covidHoy.length ? '' : 'REFUERZO';
+    const ver = vs => vs.map(v => ({ fecha: v.fecha, dosis: v.dosis }));
+    return [{ vacuna: 'INFLUENZA', aplicadas: ver(influHoy), falta: faltaInflu, grupo },
+      { vacuna: 'COVID-19', aplicadas: ver(covidHoy), falta: faltaCovid, grupo }];
+  }
   function planCeldas(resumen, tipo, opciones) {
     const o = opciones || {}, celdas = {}, cacheFormulas = {}, avisos = [];
     const filas = resumen.clasificadas || [];
     if (tipo === 'concentrado') {
-      if (!fechaISO(o.desde)) throw new Error('Indique el primer día del concentrado (fecha exacta)');
-      const dias = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(o.desde + 'T12:00:00Z') + i * 86400000).toISOString().slice(0, 10));
+      // Columnas: los 7 días desde o.desde, o los periodos de periodosConcentrado (semanas de un mes, meses de la temporada).
+      if (!o.columnas && !fechaISO(o.desde)) throw new Error('Indique el primer día del concentrado (fecha exacta)');
+      const dias = o.columnas || Array.from({ length: 7 }, (_, i) => periodo(masDias(o.desde, i), masDias(o.desde, i)));
+      if (!dias.length || dias.length > 7) throw new Error('El concentrado admite de 1 a 7 columnas');
       const rs = Array.from({ length: 46 }, (_, i) => i + 12).concat([64, 65, 66, 67, 68, 69]);
       dias.forEach((dia, i) => {
         const col = String.fromCharCode(72 + i);
-        celdas[col + '11'] = dia.split('-').reverse().join('/');
-        celdas[col + '63'] = dia.split('-').reverse().join('/');
+        celdas[col + '11'] = dia.etiqueta;
+        celdas[col + '63'] = dia.etiqueta;
         rs.forEach(r => { celdas[col + r] = 0; });
       });
       filas.forEach(a => {
-        const i = dias.indexOf(a.fecha);
-        if (i < 0) { avisos.push({ id: a.id, motivo: 'Aplicación fuera de los siete días seleccionados' }); return; }
+        const i = dias.findIndex(d => a.fecha >= d.desde && a.fecha <= d.hasta);
+        if (i < 0) { avisos.push({ id: a.id, motivo: 'Aplicación fuera del periodo seleccionado' }); return; }
         const celda = String.fromCharCode(72 + i) + a.filaOficial;
         if (!(celda in celdas)) { avisos.push({ id: a.id, motivo: 'Fila no permitida' }); return; }
         celdas[celda]++;
@@ -2750,7 +2829,8 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
     }
     throw new Error('Tipo de formato no autorizado; no se llena automáticamente el COVID local ambiguo');
   }
-  return { COMORBILIDADES, PRODUCTOS, FUENTE, INICIO, FIN, fechaISO, edadMeses, validarProducto, comorbilidades, clasificar, resumir, planCeldas };
+  return { COMORBILIDADES, PRODUCTOS, FUENTE, INICIO, FIN, fechaISO, edadMeses, validarProducto, comorbilidades, clasificar, resumir, planCeldas,
+    periodosConcentrado, temporadaInvernal, estadoTemporada };
 });
 
 </script>
@@ -3076,6 +3156,14 @@ async function buscarPersona(op) {
       cont.innerHTML = '';
       return abrirExpediente(lista[0].folio, resultado.expediente);
     }
+    // CURP completa sin registro: se abre de una vez el alta con sus datos.
+    if (!lista.length && curp.length === 18 && SESION && SESION.captura) {
+      cont.innerHTML = '';
+      const qr = op && op.qr && op.qr.fuente === 'qr' ? op.qr : null;
+      abrirAlta(curp, true);
+      if (qr) aplicarCurp(qr);
+      return msgScan('Esta CURP no tiene registro: se abrió el alta de persona nueva' + (qr ? ' con los datos del QR.' : ' con la fecha y el sexo de la CURP.'), true);
+    }
     cont.innerHTML = lista.length
       ? lista.map(p => `<button class="btn sec" type="button" data-exp="${esc(p.folio)}" style="width:100%;margin-top:6px;justify-content:flex-start">
           <span><b>${esc(p.nombreCompleto)}</b> · ${esc(p.curp)} · ${fechaMx(p.fechaNacimiento)}${p.estadoRegistro === 'POR CONFIRMAR' ? ' · <span class="etq PENDIENTE">por confirmar</span>' : ''}
@@ -3146,6 +3234,28 @@ function pintarCartilla(captura) {
     : '<p class="hint">Sin vacunas que mostrar: revise la fecha de nacimiento.</p>';
 }
 
+/** Temporada invernal: aparece sola del inicio al fin de la campaña y dice si falta influenza o COVID-19
+ * de esta temporada, con un botón que abre la captura ya con la vacuna y la dosis. */
+function pintarTemporada(captura) {
+  if (!window.CampanaCENSIA) return '';
+  const hoy = hoyLocalISO(), e = EXP.embarazo;
+  const lista = CampanaCENSIA.estadoTemporada(EXP.paciente, EXP.vacunas, hoy, { embarazada: !!(e && e.vigente) });
+  if (!lista || !lista.length) return '';
+  const patron = { INFLUENZA: /INFLU/i, 'COVID-19': /COVID/i };
+  const titulo = { INFLUENZA: 'Influenza', 'COVID-19': 'COVID-19' };
+  const grupo = { EDAD: 'Grupo blanco por edad', EMBARAZO: 'Embarazada: grupo blanco', RIESGO: 'Solo con factor de riesgo o si es personal de salud' };
+  const filas = lista.map(x => {
+    const nombre = ((CAT.vacunas || []).find(v => patron[x.vacuna].test(v.nombre)) || {}).nombre || '';
+    const hechas = x.aplicadas.map(a => `${esc(a.dosis)} el ${fechaMx(a.fecha)}`).join(' · ');
+    const estado = x.falta ? `<span class="etq ${x.grupo === 'RIESGO' ? 'PROXIMA' : 'PENDIENTE'}">Falta ${esc(x.falta)}</span>`
+      : '<span class="etq COMPLETA">Aplicada esta temporada</span>';
+    const boton = captura && x.falta && nombre
+      ? `<button class="btn" type="button" data-aplicar="${esc(nombre)}|${esc(x.falta)}">Aplicar ${esc(titulo[x.vacuna])} hoy</button>` : '';
+    return `<li><div><b>${esc(titulo[x.vacuna])} ${estado}</b><span class="hint">${hechas || 'Sin dosis registradas esta temporada'} · ${grupo[x.grupo]}</span></div>${boton}</li>`;
+  }).join('');
+  return `<div class="exp-temporada"><b>Temporada invernal ${esc(CampanaCENSIA.temporadaInvernal(hoy).temporada)}</b><ul class="hist">${filas}</ul></div>`;
+}
+
 function pintarEmbarazo(captura) {
   const e = EXP.embarazo;
   if (!e || !(e.aplica || e.declarada)) return '';
@@ -3186,6 +3296,7 @@ function pintarExpediente() {
       ${p.estadoRegistro === 'POR CONFIRMAR' ? '<span class="etq PENDIENTE">Se registró sola: revise y confirme sus datos</span>' : ''}</div>`;
   $('#expEmbarazo').innerHTML = pintarEmbarazo(captura);
   $('#expCartilla').innerHTML = pintarCartillaNacional(captura);
+  $('#expTemporada').innerHTML = pintarTemporada(captura);
   $('#expFaltan').innerHTML = pintarCartilla(captura);
   $('#expHistorial').innerHTML = EXP.vacunas.length
     ? `<ul class="hist">${EXP.vacunas.slice().reverse().map(v => `<li><div><b>${esc(v.vacuna)} (${esc(v.dosis)})</b>
@@ -3233,22 +3344,32 @@ function pintarCartillaNacional(captura) {
   const vigente = (EXP.entregasCartilla || []).some(e => e.estado !== 'ANULADA' && e.tipo === tipoIni);
   // Cambió de grupo (10, 20 o 60 años) desde su última entrega o durante el último año.
   const haceUnAnio = (Number(hoyLocalISO().slice(0, 4)) - 1) + hoyLocalISO().slice(4);
-  const antes = window.CartillasCENSIA ? CartillasCENSIA.tipoCartilla(EXP.paciente.fechaNacimiento, EXP.paciente.sexo, haceUnAnio) : '';
-  const cambio = !!tipoIni && !vigente && !(EXP.revisionCartilla && EXP.revisionCartilla.respuesta === 'MOSTRADA') && (sug.motivo === 'CAMBIO_EDAD' || (!!antes && antes !== tipoIni));
-  const rev = EXP.revisionCartilla;
-  const vista = !vigente && !!rev && rev.respuesta === 'MOSTRADA';
+  const tipoAntes = window.CartillasCENSIA ? CartillasCENSIA.tipoCartilla(EXP.paciente.fechaNacimiento, EXP.paciente.sexo, haceUnAnio) : '';
+  const cambio = !!tipoIni && !vigente && !(EXP.revisionCartilla && EXP.revisionCartilla.respuesta === 'MOSTRADA') && (sug.motivo === 'CAMBIO_EDAD' || (!!tipoAntes && tipoAntes !== tipoIni));
+  const rev = EXP.revisionCartilla, hoyRev = EXP.revisionCartillaHoy;
+  // Se pregunta una vez al día: la respuesta decide la fuente de las dosis previas que se capturan hoy.
+  const preguntar = !hoyRev || CART_CAMBIAR === EXP.paciente.folio;
+  const hoy = hoyLocalISO();
+  const entregadaHoy = (EXP.entregasCartilla || []).some(e => e.estado !== 'ANULADA' && e.fecha === hoy);
+  const antes = vigente ? `Ya tiene registrada la cartilla de ${esc(nombreTipo)}. `
+    : rev && rev.respuesta === 'MOSTRADA' && rev.fecha !== hoy ? `Cartilla vista el ${fechaMx(rev.fecha)} en ${esc(rev.unidad)}. ` : '';
   const pregunta = !tipoIni ? textoSug
-    : vigente ? `Ya tiene registrada la cartilla de ${esc(nombreTipo)}.`
-    : vista ? `Cartilla de ${esc(nombreTipo)} vista el ${fechaMx(rev.fecha)} en ${esc(rev.unidad)}.`
-    : rev ? `El ${fechaMx(rev.fecha)} dijo tener la cartilla de ${esc(nombreTipo)}, pero no la trajo. Pídasela.`
-    : `¿Trae su cartilla de ${esc(nombreTipo)}?`;
+    : preguntar ? `${antes}¿Trae hoy su cartilla de ${esc(nombreTipo)}?`
+    : hoyRev.respuesta === 'MOSTRADA' ? 'Hoy trae su cartilla: las dosis previas se guardan como confirmadas con la cartilla.'
+    : hoyRev.respuesta === 'DECLARADA' ? 'Tiene cartilla, pero hoy no la trae: las dosis previas se guardan como referidas. Pídasela para su próxima visita.'
+    : entregadaHoy ? 'No tenía cartilla y hoy se le entregó. Las dosis previas se guardan como referidas.'
+    : 'No tiene cartilla. ¿Se le entregó una hoy? Las dosis previas se guardan como referidas.';
   const sinUnidad = !CB.clues.valor;
+  const cambiar = '<button class="btn sec" type="button" data-cart="cambiar">Cambiar respuesta</button>';
   const botones = sinUnidad
     ? '<p class="hint">Elija su unidad para responder.</p><button class="btn sec" type="button" data-cart="unidad">Elegir unidad</button>'
-    : vigente || vista || !tipoIni
-    ? '<button class="btn sec" type="button" data-cart="form">Registrar una entrega</button>'
-    : '<button class="btn sec" type="button" data-cart="MOSTRADA">Sí, la trae</button> <button class="btn sec" type="button" data-cart="DECLARADA">Tiene, pero no la trae</button> <button class="btn sec" type="button" data-cart="form">No tiene: entregar</button>' +
-      '<p class="hint">Cuenta aunque se la hayan dado en otro lugar.</p>';
+    : !tipoIni ? '<button class="btn sec" type="button" data-cart="form">Registrar una entrega</button>'
+    : preguntar
+    ? '<button class="btn sec" type="button" data-cart="MOSTRADA">Sí, la trae</button> <button class="btn sec" type="button" data-cart="DECLARADA">Tiene, pero no la trae</button> <button class="btn sec" type="button" data-cart="NINGUNA">No tiene</button>' +
+      '<p class="hint">Cuenta aunque se la hayan dado en otro lugar.</p>'
+    : hoyRev.respuesta === 'NINGUNA' && !entregadaHoy
+    ? '<button class="btn" type="button" data-cart="form">Sí, registrar la entrega</button> <button class="btn sec" type="button" data-cart="noEntregada">No se le entregó</button> ' + cambiar
+    : '<button class="btn sec" type="button" data-cart="form">Registrar una entrega</button> ' + cambiar;
   return `<div class="exp-cart"><h4>Cartilla Nacional de Salud</h4>${historial}
     ${cambio ? `<div class="msg err" style="display:block">Cambio de cartilla: ahora le corresponde la de ${esc(nombreTipo)}.</div>` : ''}
     <p class="cart-sug" id="cartPregunta">${pregunta}</p>
@@ -3294,10 +3415,13 @@ function repintarCartilla() {
 let CART_HUELLA = '';  // folio + datos del último envío: el identificador solo se reutiliza con exactamente lo mismo
 const esFalloDeRed = e => e instanceof TypeError || /Servidor no disponible|Failed to fetch|NetworkError|Load failed|Tiempo de espera/i.test((e && e.message) || '');
 
+let CART_CAMBIAR = '';  // folio cuyo personal pidió cambiar la respuesta de hoy sobre la cartilla
 async function accionCartilla(accion, id) {
   if (accion === 'form') { $('#cartEntrega').hidden = false; $('#cartBotones').hidden = true; return; }
+  if (accion === 'cambiar') { CART_CAMBIAR = EXP.paciente.folio; return repintarCartilla(); }
+  if (accion === 'noEntregada') { $('#cartBotones').hidden = true; $('#cartPregunta').textContent = 'No tiene cartilla y no se le entregó. Las dosis previas se guardan como referidas.'; return; }
   if (accion === 'unidad') { CB.clues.input.scrollIntoView({ behavior: 'smooth', block: 'center' }); CB.clues.input.focus(); return; }
-  if (accion === 'MOSTRADA' || accion === 'DECLARADA') {
+  if (accion === 'MOSTRADA' || accion === 'DECLARADA' || accion === 'NINGUNA') {
     if (!CB.clues.valor) return repintarCartilla();
     const folio = EXP.paciente.folio;
     const botones = document.querySelectorAll('#cartBotones button');
@@ -3309,7 +3433,10 @@ async function accionCartilla(accion, id) {
       const r = await llamar('cartillaRevisionRegistrar', folio, { clues: CB.clues.valor, respuesta: accion });
       if (!EXP || EXP.paciente.folio !== folio) return;
       EXP.revisionCartilla = r.revisionCartilla;
+      EXP.revisionCartillaHoy = r.revisionCartillaHoy;
+      CART_CAMBIAR = '';
       repintarCartilla();
+      pintarFuentePrevia();
       msgExp('Respuesta sobre la cartilla guardada');
     } catch (e) {
       repintarCartilla();
@@ -3432,7 +3559,7 @@ async function abrirFormDosis(modo, vacuna, dosis) {
     (window.CampanaCENSIA ? CampanaCENSIA.PRODUCTOS : []).map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
   ['#dxLoteP', '#dxCadP'].forEach(id => { $(id).value = ''; $(id).disabled = false; });
   ['#dxLotePNc', '#dxCadPNc'].forEach(id => { $(id).checked = false; });
-  $('#dxFuente').value = '';
+  pintarFuentePrevia();
   alCambiarVacunaDosis(dosis);
   const clues = CB.clues.valor;
   $('#dxUnidad').textContent = textoUnidadDosis();
@@ -3560,9 +3687,29 @@ function alCambiarLoteDosis() {
   cad.value = b ? b.caducidad : '';
 }
 
+/** La fuente de una dosis previa ya no se elige: sale de la respuesta de hoy sobre la cartilla. */
+function fuenteDePrevia() {
+  if (!window.CartillasCENSIA || !EXP) return '';
+  // Sin sexo o fecha de nacimiento no hay tipo de cartilla ni pregunta: la dosis queda como referida.
+  if (!CartillasCENSIA.tipoCartilla(EXP.paciente.fechaNacimiento, EXP.paciente.sexo, hoyLocalISO())) return 'REFERIDA';
+  return CartillasCENSIA.fuentePrevia(EXP.revisionCartillaHoy);
+}
+function pintarFuentePrevia() {
+  const t = $('#dxFuenteTxt'), fuente = fuenteDePrevia();
+  if (!t) return;
+  t.classList.toggle('txt-err', !fuente);
+  t.textContent = fuente === 'CARTILLA' ? 'Se guarda como confirmada con la cartilla que trae hoy.'
+    : fuente === 'REFERIDA' ? 'Se guarda como referida por la persona o su tutor (hoy no trae cartilla).'
+    : 'Antes de guardar, responda arriba si hoy trae su cartilla.';
+}
+
 async function guardarDosis() {
   const clues = CB.clues.valor;
   if (!clues) { CB.clues.input.scrollIntoView({ behavior: 'smooth', block: 'center' }); CB.clues.input.focus(); return msgExp('Seleccione arriba su unidad', true); }
+  if (MODO_DOSIS === 'PREVIA' && !fuenteDePrevia()) {
+    $('#expCartilla').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return msgExp('Responda primero si hoy trae su cartilla: de eso depende cómo se guarda la dosis previa', true);
+  }
   const base = { vacuna: $('#dxVacuna').value, dosis: $('#dxDosis').value, fecha: $('#dxFecha').value, clues };
   const btn = $('#btnGuardarDosis');
   if (btn.disabled) return;
@@ -3575,7 +3722,7 @@ async function guardarDosis() {
       const guardarAntecedente = antecedente ? llamar : (...args) => llamarGuardado('dosis', ...args);
       await guardarAntecedente(antecedente ? 'previaActualizar' : 'previaRegistrar', EXP.paciente.folio, Object.assign(base, {
         id: antecedente || '',
-        fuente: $('#dxFuente').value,
+        fuente: fuenteDePrevia(),
         precisionFecha: $('#dxFechaNc').checked ? 'DESCONOCIDA' : 'EXACTA',
         lugarAplicacion: $('#dxLugarP').value.trim(),
         lote: $('#dxLotePNc').checked ? 'NO CONSTA' : $('#dxLoteP').value.trim(),
@@ -3650,7 +3797,7 @@ function buscarPorQR(texto) {
   $('#bxCurp').value = d.curp;
   $('#bxNombre').value = '';
   $('#bxNacimiento').value = '';
-  buscarPersona({ abrirSiUno: true });
+  buscarPersona({ abrirSiUno: true, qr: d });
   return true;
 }
 $('#btnBxCamara').addEventListener('click', () => LectorQR.abrir({
@@ -3670,14 +3817,16 @@ $('#resultadosBusqueda').addEventListener('click', e => {
   const b = e.target.closest('button[data-exp]');
   if (b) abrirExpediente(b.dataset.exp);
 });
-$('#btnPersonaNueva').addEventListener('click', () => {
-  const curp = $('#bxCurp').value.trim().toUpperCase();
+/** Alta de persona nueva con la CURP buscada (de ella salen fecha de nacimiento y sexo). */
+function abrirAlta(curp, yaBuscada) {
   nuevo(true);
+  if (yaBuscada) curpRevisada = curp;  // la búsqueda ya confirmó que no tiene registro
   frm.dataset.vista = 'persona';
   $('#tituloForm').textContent = 'Registrar persona nueva';
   if (curp) { frm.elements.curp.value = curp; frm.elements.curp.dispatchEvent(new Event('change')); }
   frm.elements.paterno.focus();
-});
+}
+$('#btnPersonaNueva').addEventListener('click', () => abrirAlta($('#bxCurp').value.trim().toUpperCase()));
 $('#btnOtraPersona').addEventListener('click', () => {
   frm.classList.remove('con-exp');
   $('#fsExpediente').hidden = true;
@@ -3717,7 +3866,6 @@ $('#fsExpediente').addEventListener('click', async e => {
     await abrirFormDosis('PREVIA',v.vacuna,v.dosis);
     $('#expDosis').dataset.antecedente = v.id;
     $('#expDosisTitulo').textContent = 'Revisar antecedente con la cartilla';
-    $('#dxFuente').value = ['CARTILLA','REFERIDA'].includes(v.fuente) ? v.fuente : '';
     $('#dxFecha').type = /^\d{4}$/.test(v.fecha) ? 'number' : /^\d{4}-\d{2}$/.test(v.fecha) ? 'month' : 'date';
     $('#dxFecha').value = v.fecha || '';
     $('#dxFechaNc').checked = !v.fecha;
@@ -4764,13 +4912,25 @@ function descargarArchivo(bytes, nombre, tipo) {
   a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
   $('#impAvisos').insertAdjacentHTML('beforeend', `<li><a href="${url}" target="_blank" rel="noopener" download="${esc(nombre)}">Descargar ${esc(nombre)}</a></li>`);
 }
+/** Semana: una columna por día. Mes: una por semana (lunes a domingo). Temporada: una por mes de la campaña. */
+function alCambiarModoCampana() {
+  const modo = $('#campModo').value;
+  $('#campDesdeCampo').hidden = modo !== 'semana';
+  $('#campMesCampo').hidden = modo !== 'mes';
+  $('#campPista').textContent = modo === 'semana' ? 'Cada columna del formato es un día.'
+    : modo === 'mes' ? 'Cada columna del formato es una semana del mes (de lunes a domingo).'
+    : 'Cada columna del formato es un mes de la campaña' + (window.CampanaCENSIA ? ` (${fechaMx(CampanaCENSIA.INICIO)} al ${fechaMx(CampanaCENSIA.FIN)}).` : '.');
+}
+$('#campModo').addEventListener('change', alCambiarModoCampana);
 $('#btnCampana').addEventListener('click', async () => {
-  const clues = CBI.impClues.valor, desde = $('#campDesde').value;
-  if (!clues || !desde) return msgImp('Seleccione unidad y primer día del concentrado', true);
+  const clues = CBI.impClues.valor, modo = $('#campModo').value, desde = $('#campDesde').value, mes = $('#campMes').value;
+  if (!clues) return msgImp('Seleccione la unidad del concentrado', true);
+  if (modo === 'semana' && !desde) return msgImp('Seleccione el primer día de la semana', true);
+  if (modo === 'mes' && !mes) return msgImp('Seleccione el mes del concentrado', true);
   const btn = $('#btnCampana'); btn.disabled = true; $('#impAvisos').innerHTML = '';
   try {
     msgImp('Preparando el concentrado sobre el formato oficial…');
-    const r = await llamar('generarInformeCampana', { clues, desde });
+    const r = await llamar('generarInformeCampana', { clues, modo, desde, mes });
     descargarArchivo(Uint8Array.from(atob(r.base64), c => c.charCodeAt(0)), r.nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     const nombreCalidad = r.nombre.replace(/\.xlsx$/, '_calidad.json');
     descargarArchivo(JSON.stringify(r.calidad, null, 2), nombreCalidad, 'application/json');
