@@ -150,12 +150,21 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
           <div class="grid">
             <div class="campo">Vacuna <select id="dxVacuna"></select></div>
             <div class="campo">Dosis <select id="dxDosis"></select></div>
-            <div class="campo">Fecha <input type="date" id="dxFecha"></div>
+            <div class="campo">Fecha <input type="date" id="dxFecha"><small class="hint dx-aplicada">¿Se aplicó otro día y no se capturó? Cambie la fecha.</small></div>
             <div class="campo dx-previa"><label><input type="checkbox" id="dxFechaNc"> No conoce la fecha de aplicación</label></div>
             <div class="campo dx-aplicada">Lote <select id="dxLote"></select></div>
             <div class="campo" id="dxLoteOtroCampo" hidden>Lote (como viene en el frasco) <input id="dxLoteOtro" autocomplete="off" spellcheck="false" maxlength="30" placeholder="P. ej. A23B045"></div>
             <div class="campo dx-aplicada">Caducidad <input id="dxCaducidad" readonly></div>
             <div class="campo dx-aplicada">¿Quién aplicó? <select id="dxVacunador"></select></div>
+            <div class="campo ancho dx-aplicada" id="dxApoyo" hidden>
+              <b>Persona que viene a apoyar</b>
+              <div class="grid">
+                <div class="campo">Nombre completo <input id="apNombre" autocomplete="off" maxlength="120"><span id="apAviso" class="hint"></span></div>
+                <div class="campo">Perfil <select id="apPerfil"><option value="">Elija…</option><option>ENFERMERÍA</option><option>MEDICINA</option><option>TAPS</option><option>OTRO</option></select></div>
+                <div class="campo">¿Por qué viene? <select id="apMotivo"><option value="">Elija…</option><option>COMISIONADO</option><option>APOYO DE OTRA UNIDAD</option><option>BRIGADA O JORNADA</option><option>SUPLENCIA</option><option>OTRO</option></select></div>
+              </div>
+              <button class="btn sec" type="button" id="apAgregar">Agregar a la lista</button>
+            </div>
             <div class="campo dx-previa">Fuente <select id="dxFuente"><option value="">Seleccione…</option><option value="CARTILLA">Confirmada mediante cartilla</option><option value="REFERIDA">Referida por paciente o tutor</option></select></div>
             <div class="campo dx-previa">Lugar donde se aplicó (si lo conoce) <input id="dxLugarP" placeholder="Otra unidad, jornada o desconocido"></div>
             <div class="campo dx-previa">Lote de esa dosis (opcional) <input id="dxLoteP" autocomplete="off"><label class="hint"><input type="checkbox" id="dxLotePNc"> No consta</label></div>
@@ -163,6 +172,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
             <div class="campo dx-aplicada" id="dxProductoCampo" hidden>Presentación COVID <select id="dxProducto"><option value="">Seleccione…</option></select></div>
             <div class="campo dx-aplicada">Dónde se aplicó <select id="dxDonde"><option value="">En la unidad</option><option value="FUERA">Fuera de la unidad (casa a casa, brigada, escuela…)</option></select></div>
             <div class="campo dx-aplicada">Sede o jornada (si corresponde) <input id="dxLugar" placeholder="Sede de aplicación"></div>
+            <div class="campo dx-aplicada dx-somato" hidden>Peso (kg) <input id="dxPeso" type="number" inputmode="decimal" step="0.01" min="0.5" max="150" placeholder="Opcional"></div>
+            <div class="campo dx-aplicada dx-somato" hidden>Talla (cm) <input id="dxTalla" type="number" inputmode="decimal" step="0.1" min="40" max="210" placeholder="Opcional"><small class="hint">Menores de 2 años: longitud acostado. Con peso y talla se valora su estado nutricional (OMS).</small></div>
+            <div class="campo ancho" id="dxMotivoCampo" hidden>Motivo de la corrección <input id="dxMotivo" maxlength="200" autocomplete="off" placeholder="P. ej. lote mal escrito, fecha equivocada, otra persona aplicó"></div>
             <div class="campo dx-aplicada" id="dxGrupoSisCampo" hidden>Grupo para el informe SIS <select id="dxGrupoSis"></select></div>
           </div>
           <div id="dxRiesgo" hidden>
@@ -552,6 +564,15 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       <p class="hint">Censo mensual de Cartillas Nacionales de Salud: usa la unidad y el mes del informe SIS de arriba y genera el Excel con las entregas vigentes de ese mes.</p>
       <button class="btn sec" type="button" id="btnCensoCart">Censo de cartillas (Excel)</button>
       <div id="censoCartRes" hidden></div>
+      <hr>
+      <div class="grid">
+        <div class="campo">Día del formato SIS-06-P (o primer día) <input type="date" id="sis06Desde"></div>
+        <div class="campo">Último día (solo si es un periodo) <input type="date" id="sis06Hasta"></div>
+      </div>
+      <p class="hint">Registro de aplicación de biológicos SINBA-SIS-06-P-2026, ya sin los renglones tachados: cuenta las dosis aplicadas en la unidad seleccionada ese día,
+        o en un periodo de hasta 31 días, por edad, con afromexicanos, indígenas y migrantes; la antiinfluenza va en «Otros biológicos» por grupo de edad. Se imprime en dos hojas oficio horizontales. Las dosis que no encajan en el formato se listan para corregirlas.</p>
+      <button class="btn sec" type="button" id="btnSis06p">Formato SIS-06-P (Excel)</button>
+      <div id="sis06pRes" hidden></div>
       <div id="impMsg" class="msg" role="status" aria-live="polite"></div>
       <ul id="impAvisos" class="hint"></ul>
       <div id="impConteo" class="tabla-wrap" hidden></div>
@@ -3108,9 +3129,11 @@ function pintarExpediente() {
   $('#expHistorial').innerHTML = EXP.vacunas.length
     ? `<ul class="hist">${EXP.vacunas.slice().reverse().map(v => `<li><div><b>${esc(v.vacuna)} (${esc(v.dosis)})</b>
         <span>${v.fecha ? fechaMx(v.fecha) : 'Fecha desconocida'} · Lote ${esc(v.lote || 'No consta')}${v.caducidad ? ' · Cad. ' + esc(v.caducidad) : ''}${v.producto ? ' · ' + esc(v.producto) : ''}</span>
+        ${v.pesoKg ? `<span class="hint">${esc(v.pesoKg)} kg · ${esc(v.tallaCm)} cm${v.estadoNutricional ? ' · ' + esc(v.estadoNutricional) : ''}</span>` : ''}
         <span class="hint">${v.origen === 'PREVIA' ? 'Lugar de aplicación: ' + esc(v.lugarAplicacion || v.cluesAplicacion || 'desconocido') : esc(v.unidad || v.clues || '')}${v.vacunador ? ' · Aplicó ' + esc(v.vacunador) : ''}</span></div>
         <span class="etq ${v.origen === 'PREVIA' ? 'FUERA' : 'PROXIMA'}">${v.origen === 'PREVIA' ? (v.estadoRevision === 'PENDIENTE' || v.fuente === 'REFERIDA' ? esc(v.fuente) + ' · por revisar' : 'Documentada · ' + esc(v.fuente)) : 'Aplicada con plataforma'}</span>
         ${captura && v.origen === 'PREVIA' ? `<button class="btn sec" type="button" data-revisar="${esc(v.id)}">Revisar antecedente</button>` : ''}
+        ${captura && v.id && v.clues === miUnidad && v.origen !== 'PREVIA' ? `<button class="btn sec" type="button" data-corregir="${esc(v.id)}">Corregir</button>` : ''}
         ${captura && v.id && v.clues === miUnidad ? `<button class="btn sec" type="button" data-quitar="${esc(v.id)}">Quitar</button>` : ''}</li>`).join('')}</ul>`
     : '<p class="hint">Aún no tiene dosis registradas.</p>';
   $('#expEsavi').innerHTML = EXP.esavi.length
@@ -3156,11 +3179,15 @@ function pintarCartillaNacional(captura) {
   const pregunta = !tipoIni ? textoSug
     : vigente ? `Ya tiene registrada la cartilla de ${esc(nombreTipo)}.`
     : vista ? `Cartilla de ${esc(nombreTipo)} vista el ${fechaMx(rev.fecha)} en ${esc(rev.unidad)}.`
-    : rev ? `El ${fechaMx(rev.fecha)} dijo tener la cartilla de ${esc(nombreTipo)}, pero no la mostró. Pídasela.`
-    : `¿Tiene la cartilla de ${esc(nombreTipo)}? Vale aunque se la hayan dado en otro lugar.`;
-  const botones = vigente || vista || !tipoIni
+    : rev ? `El ${fechaMx(rev.fecha)} dijo tener la cartilla de ${esc(nombreTipo)}, pero no la trajo. Pídasela.`
+    : `¿Trae su cartilla de ${esc(nombreTipo)}?`;
+  const sinUnidad = !CB.clues.valor;
+  const botones = sinUnidad
+    ? '<p class="hint">Elija su unidad para responder.</p><button class="btn sec" type="button" data-cart="unidad">Elegir unidad</button>'
+    : vigente || vista || !tipoIni
     ? '<button class="btn sec" type="button" data-cart="form">Registrar una entrega</button>'
-    : '<button class="btn sec" type="button" data-cart="MOSTRADA">Sí, la mostró</button> <button class="btn sec" type="button" data-cart="DECLARADA">Dice que sí, no la trae</button> <button class="btn sec" type="button" data-cart="form">No, entregar una</button>';
+    : '<button class="btn sec" type="button" data-cart="MOSTRADA">Sí, la trae</button> <button class="btn sec" type="button" data-cart="DECLARADA">Tiene, pero no la trae</button> <button class="btn sec" type="button" data-cart="form">No tiene: entregar</button>' +
+      '<p class="hint">Cuenta aunque se la hayan dado en otro lugar.</p>';
   return `<div class="exp-cart"><h4>Cartilla Nacional de Salud</h4>${historial}
     ${cambio ? `<div class="msg err" style="display:block">Cambio de cartilla: ahora le corresponde la de ${esc(nombreTipo)}.</div>` : ''}
     <p class="cart-sug" id="cartPregunta">${pregunta}</p>
@@ -3179,23 +3206,53 @@ function pintarCartillaNacional(captura) {
       <button class="btn" type="button" data-cart="registrar">Registrar entrega</button></div></div></div>`;
 }
 
+/** Solo la tarjeta de la Cartilla Nacional de Salud (p. ej. al responder o al elegir la unidad). */
+/** Con el expediente abierto, elegir o cambiar la unidad actualiza cartilla, historial (Corregir/Quitar) y el formulario de dosis. */
+function alCambiarUnidadExpediente() {
+  if (!EXP || $('#fsExpediente').hidden) return;
+  pintarExpediente();
+  const caja = $('#expDosis');
+  if (caja.hidden) return;
+  if (caja.dataset.corregir) { caja.hidden = true; return; }  // la corrección es de la unidad que aplicó
+  $('#dxUnidad').textContent = textoUnidadDosis();
+  if (MODO_DOSIS !== 'APLICADA') return;
+  if (CB.clues.valor) cargarVacunadores(CB.clues.valor, $('#dxVacunador').value);
+  else $('#dxVacunador').innerHTML = '<option value="">Seleccione arriba su unidad</option>';
+}
+
+function textoUnidadDosis() {
+  const clues = CB.clues.valor, u = (CAT.unidades || []).find(x => x.clues === clues);
+  return u ? 'Se registra en: ' + u.unidad + ' (' + clues + ')' : 'Seleccione arriba su unidad antes de guardar.';
+}
+
+function repintarCartilla() {
+  if (!EXP || $('#fsExpediente').hidden) return;
+  $('#expCartilla').innerHTML = pintarCartillaNacional(SESION && SESION.captura);
+}
+
 let CART_HUELLA = '';  // folio + datos del último envío: el identificador solo se reutiliza con exactamente lo mismo
 const esFalloDeRed = e => e instanceof TypeError || /Servidor no disponible|Failed to fetch|NetworkError|Load failed|Tiempo de espera/i.test((e && e.message) || '');
 
 async function accionCartilla(accion, id) {
   if (accion === 'form') { $('#cartEntrega').hidden = false; $('#cartBotones').hidden = true; return; }
+  if (accion === 'unidad') { CB.clues.input.scrollIntoView({ behavior: 'smooth', block: 'center' }); CB.clues.input.focus(); return; }
   if (accion === 'MOSTRADA' || accion === 'DECLARADA') {
-    if (!CB.clues.valor) return msgExp('Seleccione arriba su unidad', true);
+    if (!CB.clues.valor) return repintarCartilla();
     const folio = EXP.paciente.folio;
-    const botones = document.querySelectorAll('#expCartilla button');
+    const botones = document.querySelectorAll('#cartBotones button');
+    const pulsado = document.querySelector(`#cartBotones [data-cart="${accion}"]`);
     botones.forEach(b => { b.disabled = true; });
+    if (pulsado) pulsado.textContent = 'Guardando…';
     try {
-      await llamar('cartillaRevisionRegistrar', folio, { clues: CB.clues.valor, respuesta: accion });
-      await abrirExpediente(folio);
+      // Sin volver a pedir el expediente: el servidor devuelve la revisión guardada.
+      const r = await llamar('cartillaRevisionRegistrar', folio, { clues: CB.clues.valor, respuesta: accion });
+      if (!EXP || EXP.paciente.folio !== folio) return;
+      EXP.revisionCartilla = r.revisionCartilla;
+      repintarCartilla();
       msgExp('Respuesta sobre la cartilla guardada');
     } catch (e) {
-      botones.forEach(b => { b.disabled = false; });
-      msgExp(e.message, true);
+      repintarCartilla();
+      msgExp(e.message + (esFalloDeRed(e) ? '. No se sabe si se guardó: vuelva a responder.' : ''), true);
     }
     return;
   }
@@ -3267,11 +3324,20 @@ async function abrirFormDosis(modo, vacuna, dosis) {
   const caja = $('#expDosis');
   caja.hidden = false;
   delete caja.dataset.antecedente;
+  delete caja.dataset.corregir;
+  $('#dxMotivoCampo').hidden = true;
+  $('#dxMotivo').value = '';
+  $('#dxVacuna').disabled = false;
+  $('#btnGuardarDosis').textContent = 'Guardar dosis';
   $('#expMsg').className = 'msg';
   $('#expMsg').textContent = '';
   $('#expDosisTitulo').textContent = modo === 'PREVIA' ? 'Dosis previa (de la cartilla u otra institución)' : 'Vacuna aplicada hoy';
   caja.querySelectorAll('.dx-aplicada').forEach(x => { x.hidden = modo === 'PREVIA'; });
   caja.querySelectorAll('.dx-previa').forEach(x => { x.hidden = modo !== 'PREVIA'; });
+  // Peso y talla: solo de 0 a 19 años (la valoración nutricional no aplica en adultos).
+  caja.querySelectorAll('.dx-somato').forEach(x => { x.hidden = modo === 'PREVIA' || !(Number(EXP.paciente.edad) < 20); });
+  $('#dxPeso').value = '';
+  $('#dxTalla').value = '';
   const anexo = anexoDeEdad(EXP.paciente.edad);
   const catalogo = CAT.vacunas.filter(v => modo === 'PREVIA' || !anexo || v.anexos.includes(anexo));
   // Lineamientos 2026: sexo, edad, embarazo y semana de gestación deciden qué vacunas se ofrecen (EsquemaCENSIA.permitida).
@@ -3308,20 +3374,87 @@ async function abrirFormDosis(modo, vacuna, dosis) {
   $('#dxFuente').value = '';
   alCambiarVacunaDosis(dosis);
   const clues = CB.clues.valor;
-  const u = (CAT.unidades || []).find(x => x.clues === clues);
-  $('#dxUnidad').textContent = u ? 'Se registra en: ' + u.unidad + ' (' + clues + ')' : 'Seleccione arriba su unidad antes de guardar.';
-  const sel = $('#dxVacunador');
-  sel.innerHTML = '<option value="">Cargando…</option>';
-  if (modo === 'APLICADA' && clues) {
-    try {
-      const personal = await llamar('personalListar', clues);
-      sel.innerHTML = personal.length
-        ? '<option value="">Seleccione…</option>' + personal.map(x => `<option value="${esc(x.id)}">${esc(x.nombre)} · ${esc(x.perfil)}</option>`).join('')
-        : '<option value="">(la unidad aún no tiene personal en el catálogo)</option>';
-    } catch (e) { sel.innerHTML = '<option value="">' + esc(e.message) + '</option>'; }
-  }
+  $('#dxUnidad').textContent = textoUnidadDosis();
+  $('#dxApoyo').hidden = true;
+  if (modo === 'APLICADA' && clues) await cargarVacunadores(clues);
+  else $('#dxVacunador').innerHTML = '<option value="">Seleccione arriba su unidad</option>';
   caja.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
+
+/* ---------- Corregir una dosis aplicada en la unidad (servidor: aplicacionCorregir) ---------- */
+async function abrirCorreccion(id) {
+  const v = EXP.vacunas.find(x => x.id === id);
+  if (!v) return;
+  await abrirFormDosis('APLICADA', v.vacuna, v.dosis);
+  const caja = $('#expDosis');
+  caja.dataset.corregir = id;
+  $('#expDosisTitulo').textContent = 'Corregir dosis aplicada: ' + v.vacuna;
+  // La vacuna no cambia (si fue otra, se quita y se registra la correcta); lo demás se precarga.
+  $('#dxVacuna').innerHTML = `<option selected>${esc(v.vacuna)}</option>`;
+  $('#dxVacuna').disabled = true;
+  alCambiarVacunaDosis(v.dosis);
+  if (![...$('#dxDosis').options].some(o => o.value === v.dosis)) $('#dxDosis').insertAdjacentHTML('afterbegin', `<option selected>${esc(v.dosis)}</option>`);
+  $('#dxDosis').value = v.dosis;
+  $('#dxFecha').value = v.fecha || '';
+  const lotes = JSON.parse($('#dxLote').dataset.lotes || '[]');
+  const i = lotes.findIndex(b => String(b.lote).toUpperCase() === String(v.lote).toUpperCase());
+  $('#dxLote').value = i >= 0 ? String(i) : 'otro';
+  alCambiarLoteDosis();
+  if (i < 0) { $('#dxLoteOtro').value = v.lote || ''; $('#dxCaducidad').value = v.caducidad || ''; }
+  // Quien aplicó puede ya no estar activo: se ofrece igual para corregir solo el lote o la fecha.
+  if (v.idVacunador && ![...$('#dxVacunador').options].some(o => o.value === v.idVacunador)) {
+    $('#dxVacunador').insertAdjacentHTML('afterbegin', `<option value="${esc(v.idVacunador)}">${esc(v.vacunador || v.idVacunador)} (ya no está activo)</option>`);
+  }
+  $('#dxVacunador').value = v.idVacunador || '';
+  ['#dxProductoCampo', '#dxRiesgo', '#dxGrupoSisCampo'].forEach(s => { $(s).hidden = true; });
+  caja.querySelectorAll('.dx-somato').forEach(x => { x.hidden = true; });
+  ['#dxDonde', '#dxLugar'].forEach(s => { $(s).closest('.campo').hidden = true; });
+  $('#dxMotivoCampo').hidden = false;
+  $('#btnGuardarDosis').textContent = 'Guardar corrección';
+  $('#dxMotivo').focus();
+}
+
+/* ---------- Quién aplicó: personal de la unidad y de apoyo (servidor: personalListar, personalAgregarApoyo) ---------- */
+let PERSONAL_UNIDAD = [];
+async function cargarVacunadores(clues, elegir = '') {
+  const sel = $('#dxVacunador');
+  sel.innerHTML = '<option value="">Cargando…</option>';
+  try {
+    PERSONAL_UNIDAD = await llamar('personalListar', clues);
+    sel.innerHTML = '<option value="">Seleccione…</option>' +
+      PERSONAL_UNIDAD.map(x => `<option value="${esc(x.id)}">${esc(x.nombre)} · ${esc(x.perfil)}${x.motivo ? ' · ' + esc(x.motivo.toLowerCase()) : ''}</option>`).join('') +
+      '<option value="__apoyo">Otra persona (viene a apoyar)…</option>';
+    sel.value = elegir;
+  } catch (e) { PERSONAL_UNIDAD = []; sel.innerHTML = '<option value="">' + esc(e.message) + '</option>'; }
+}
+$('#dxVacunador').addEventListener('change', () => {
+  $('#dxApoyo').hidden = $('#dxVacunador').value !== '__apoyo';
+  if (!$('#dxApoyo').hidden) $('#apNombre').focus();
+});
+$('#apNombre').addEventListener('input', () => {
+  const n = norm($('#apNombre').value).replace(/\s+/g, ' ').trim();
+  const ya = n && PERSONAL_UNIDAD.find(x => norm(x.nombre) === n);
+  $('#apAviso').innerHTML = ya ? `Ya está en la lista. <button class="btn sec" type="button" data-ap-elegir="${esc(ya.id)}">Elegirlo</button>` : '';
+});
+$('#apAviso').addEventListener('click', e => {
+  const b = e.target.closest('[data-ap-elegir]');
+  if (!b) return;
+  $('#dxVacunador').value = b.dataset.apElegir;
+  $('#dxApoyo').hidden = true;
+  $('#apAviso').innerHTML = '';
+});
+$('#apAgregar').addEventListener('click', async () => {
+  const clues = CB.clues.valor, btn = $('#apAgregar');
+  if (!clues) return msgExp('Seleccione arriba su unidad', true);
+  btn.disabled = true;
+  try {
+    const r = await llamar('personalAgregarApoyo', clues, { nombre: $('#apNombre').value, perfil: $('#apPerfil').value, motivo: $('#apMotivo').value });
+    await cargarVacunadores(clues, r.id);
+    $('#dxApoyo').hidden = true;
+    ['#apNombre', '#apPerfil', '#apMotivo'].forEach(s => { $(s).value = ''; });
+    msgExp('Agregado: ' + r.nombre + ' (' + r.motivo.toLowerCase() + ')');
+  } catch (e) { msgExp(e.message, true); } finally { btn.disabled = false; }
+});
 
 const GRUPOS_SIS = { PERSONAL: 'Personal de salud', RIESGO: 'Población en riesgo', EDUCATIVO: 'Personal educativo', JORNALERO: 'Jornaleros agrícolas' };
 /** Grupos del informe SIS (hoja 8) que aplican a la vacuna. */
@@ -3368,7 +3501,7 @@ function alCambiarLoteDosis() {
 
 async function guardarDosis() {
   const clues = CB.clues.valor;
-  if (!clues) return msgExp('Seleccione arriba su unidad', true);
+  if (!clues) { CB.clues.input.scrollIntoView({ behavior: 'smooth', block: 'center' }); CB.clues.input.focus(); return msgExp('Seleccione arriba su unidad', true); }
   const base = { vacuna: $('#dxVacuna').value, dosis: $('#dxDosis').value, fecha: $('#dxFecha').value, clues };
   const btn = $('#btnGuardarDosis');
   if (btn.disabled) return;
@@ -3387,11 +3520,20 @@ async function guardarDosis() {
         lote: $('#dxLotePNc').checked ? 'NO CONSTA' : $('#dxLoteP').value.trim(),
         caducidad: $('#dxCadPNc').checked ? 'NO CONSTA' : $('#dxCadP').value
       }));
+    } else if ($('#expDosis').dataset.corregir) {
+      const lotes = JSON.parse($('#dxLote').dataset.lotes || '[]');
+      const b = $('#dxLote').value === 'otro' ? null : lotes[$('#dxLote').value];
+      await llamar('aplicacionCorregir', EXP.paciente.folio, { id: $('#expDosis').dataset.corregir, clues, dosis: base.dosis, fecha: base.fecha,
+        lote: b ? b.lote : $('#dxLoteOtro').value.trim(), caducidad: b ? b.caducidad : $('#dxCaducidad').value, biologico: b ? b.biologico : '',
+        idVacunador: $('#dxVacunador').value, motivo: $('#dxMotivo').value });
+      await abrirExpediente(EXP.paciente.folio);
+      return msgExp('Corrección guardada; queda en la bitácora con su motivo');
     } else {
       const lotes = JSON.parse($('#dxLote').dataset.lotes || '[]');
       const otro = $('#dxLote').value === 'otro';
       const b = otro ? null : lotes[$('#dxLote').value];
-      await llamarGuardado('dosis', 'aplicacionRegistrar', EXP.paciente.folio, Object.assign(base, otro
+      const somato = !$('#dxPeso').closest('.campo').hidden;
+      const r = await llamarGuardado('dosis', 'aplicacionRegistrar', EXP.paciente.folio, Object.assign(base, otro
         ? { lote: $('#dxLoteOtro').value.trim(), caducidad: $('#dxCaducidad').value, biologico: '', loteManual: true }
         : { lote: b ? b.lote : '', caducidad: b ? b.caducidad : '', biologico: b ? b.biologico : '' },
         { idVacunador: $('#dxVacunador').value,
@@ -3403,7 +3545,12 @@ async function guardarDosis() {
             [...document.querySelectorAll('#dxComorbilidades input:checked')].map(c => c.value),
           personalSalud: $('#dxRiesgo').hidden ? '' : $('#dxPersonalSalud').checked ? 'SI' : 'NO',
           grupoReporte: $('#dxRiesgo').hidden ? '' : $('#dxGrupoReporte').value,
-          grupoSis: $('#dxGrupoSisCampo').hidden ? '' : $('#dxGrupoSis').value }));
+          grupoSis: $('#dxGrupoSisCampo').hidden ? '' : $('#dxGrupoSis').value,
+          pesoKg: somato ? $('#dxPeso').value : '', tallaCm: somato ? $('#dxTalla').value : '' }));
+      if (r && r.nutricion) {
+        await abrirExpediente(EXP.paciente.folio);
+        return msgExp('Dosis guardada. ' + r.nutricion.texto, r.nutricion.clasificacion && r.nutricion.clasificacion !== 'NORMAL');
+      }
     }
     await abrirExpediente(EXP.paciente.folio);
     msgExp('Dosis guardada');
@@ -3527,6 +3674,8 @@ $('#fsExpediente').addEventListener('click', async e => {
   if (cart) return accionCartilla(cart.dataset.cart || 'anular', cart.dataset.cartAnular);
   const emb = e.target.closest('button[data-emb]');
   if (emb) return accionEmbarazo(emb.dataset.emb);
+  const co = e.target.closest('button[data-corregir]');
+  if (co) return abrirCorreccion(co.dataset.corregir);
   const q = e.target.closest('button[data-quitar]');
   if (q && confirm('¿Quitar esta dosis del expediente? Queda registrado en la bitácora.')) {
     try {
@@ -3778,6 +3927,7 @@ for (const id of ['jurisdiccion', 'munUnidad', 'clues', 'entidad', 'municipio', 
     }
     actualizarTodo();
     if (id === 'municipio') sugerirLocalidad();
+    if (id === 'clues') alCambiarUnidadExpediente();
   });
 }
 CB.clues.input.addEventListener('input', () => {
@@ -4623,6 +4773,32 @@ $('#btnCensoCart').addEventListener('click', async () => {
       caja.hidden = false;
       caja.innerHTML = `<p class="hint"><b>Por revisar</b> (no entraron al censo):</p><ul class="hint">` +
         exc.map(p => `<li>${esc(p.id)}${p.folio ? ' · ' + esc(p.folio) : ''}${p.fecha ? ' · ' + esc(fechaMx(p.fecha)) : ''}: ${esc(p.motivo)}</li>`).join('') + '</ul>';
+    }
+  } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
+});
+
+/** Formato SINBA-SIS-06-P del día (o de un periodo): Excel lleno y dosis que no encajaron. */
+$('#btnSis06p').addEventListener('click', async () => {
+  const clues = CBI.impClues.valor, desde = $('#sis06Desde').value, hasta = $('#sis06Hasta').value || desde;
+  if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
+  if (!desde) return msgImp('Indique el día del formato SIS-06-P', true);
+  if (hasta < desde) return msgImp('El último día es anterior al primero', true);
+  const btn = $('#btnSis06p'), caja = $('#sis06pRes');
+  btn.disabled = true; caja.hidden = true; caja.innerHTML = '';
+  msgImp('Generando el formato SIS-06-P…');
+  try {
+    const x = await llamar('generarExcelSis06P', { clues, desde, hasta });
+    descargarArchivo(Uint8Array.from(atob(x.base64), c => c.charCodeAt(0)), x.nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    const pen = x.pendientes || [];
+    msgImp(`Formato listo: ${x.contadas} ${x.contadas === 1 ? 'dosis anotada' : 'dosis anotadas'}` +
+      (pen.length ? `; ${pen.length} por revisar` : '') +
+      (x.soloTotal ? `; ${x.soloTotal} solo en el total (el formato no tiene columna para esa edad)` : '') +
+      (x.influenza ? `; ${x.influenza} de antiinfluenza en «Otros biológicos», por grupo de edad` : '') +
+      (x.omitidas ? `; ${x.omitidas} sin renglón en este formato` : '') + '.');
+    if (pen.length) {
+      caja.hidden = false;
+      caja.innerHTML = `<p class="hint"><b>Por revisar</b> (no se anotaron en el formato):</p><ul class="hint">` +
+        pen.map(p => `<li>${esc(p.folio)} · ${esc(p.vacuna)} ${esc(p.dosis)}${p.fecha ? ' (' + esc(fechaMx(p.fecha)) + ')' : ''}: ${esc(p.motivo)}</li>`).join('') + '</ul>';
     }
   } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
 });
