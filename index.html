@@ -17,6 +17,8 @@ window.BOLETO_PORTAL = (function () {
     return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(b) ? b : '';
   } catch (e) { return ''; }
 })();
+// La pantalla de carga del celular nunca se queda más de 6 s, aunque falle el resto de la página.
+setTimeout(function () { if (document.body) document.body.classList.add('cargado'); }, 6000);
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Censo Nominal CENSIA</title>
@@ -45,6 +47,8 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation:none!important;transition:none!important}}
 .etq.REVISION,.cd.REVISION{background:#fff4e5;color:#784c0a;border-color:#dfbd84}
 [hidden]{display:none!important}
+.nav-mas{display:none}@media(max-width:600px){nav{position:fixed;left:0;right:0;bottom:0;z-index:60;width:auto;display:grid;grid-template-columns:repeat(var(--n-abajo,4),minmax(0,1fr)) var(--col-mas,0px);gap:2px;margin:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--borde);border-radius:0;background:var(--surface);box-shadow:0 -2px 12px #0000001a}nav button,nav button:hover{order:var(--orden,0);min-width:0;flex:none;flex-direction:column;gap:3px;font-size:10px;padding:6px 2px;min-height:50px;color:var(--muted);background:transparent;box-shadow:none;white-space:normal;text-align:center;line-height:1.15}nav button.activo{background:var(--brand-soft);color:var(--brand-deep);box-shadow:none}nav button.en-mas{display:none}body.mas-abierto nav button.en-mas{display:flex;grid-column:1/-1;order:-1;flex-direction:row;justify-content:flex-start;gap:12px;font-size:14px;padding:12px 16px;min-height:48px;text-align:left}body.mas-abierto nav{border-radius:14px 14px 0 0;box-shadow:0 -8px 24px #00000033}.nav-mas:not([hidden]){display:flex;position:fixed;right:4px;bottom:calc(4px + env(safe-area-inset-bottom));z-index:61;width:60px;min-height:50px;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-size:10px;font-weight:600}.nav-mas svg{width:18px;height:18px;stroke-width:1.7}.nav-mas.activo,body.mas-abierto .nav-mas{background:var(--brand-soft);color:var(--brand-deep)}body.escribiendo nav,body.teclado nav,body.escribiendo .nav-mas,body.teclado .nav-mas{display:none!important}main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}}
+.titulo-movil,.ses-movil{display:none}@media(max-width:600px){body:not(.cargado) .brand-strip{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;justify-content:center;background:var(--surface)}body:not(.cargado) .brand-inner:after{content:'Censo Nominal \00B7  Cargando\2026';display:block;margin-top:26px;text-align:center;font-weight:700;font-size:16px;color:var(--ink)}body.cargado .brand-strip{display:none}header{position:fixed;top:0;left:0;right:0;z-index:55;border-bottom-width:2px}.header-inner{min-height:0;height:48px;padding:0 10px;flex-direction:row;align-items:center;gap:10px}.app-identity{flex:1;min-width:0;gap:10px}.app-mark{width:30px;height:30px;border-radius:8px;flex:none}.app-identity>div{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.titulo-movil{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;font-weight:700;color:white}.ses-movil:not([hidden]){display:inline-flex;align-items:center;flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid #ffffff33;border-radius:999px;background:#ffffff14;color:white;font:inherit;font-size:11px;font-weight:600;padding:5px 10px;min-height:32px}.ses-movil:after{content:'\25BE';margin-left:5px}.sesion-chip:not(.abierto){display:none!important}.sesion-chip.abierto{position:fixed;top:54px;right:8px;z-index:70;flex-direction:column;align-items:stretch;gap:8px;max-width:calc(100vw - 16px);padding:12px;border-radius:12px;background:var(--surface);box-shadow:0 10px 30px #00000033;color:var(--ink)}html{scroll-padding-top:58px;scroll-padding-bottom:72px}main{padding-top:56px}.page-heading{margin-bottom:2px;gap:6px}.page-heading .eyebrow,.page-heading .description{display:none}.page-heading h2{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.service-state{font-size:11px;padding:3px 9px}.service-state[data-ok]{display:none}.barra{flex-wrap:nowrap;gap:6px;margin-bottom:12px}.barra strong{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.2;font-size:12px}.barra .btn{flex:none;min-height:38px;padding:6px 9px;white-space:nowrap}.barra .btn svg{display:none}}
 </style>
 
 </head>
@@ -57,8 +61,8 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
 <header><div class="header-inner">
   <div class="app-identity"><span class="app-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="M12 8v8M8 12h8"/></svg></span><div>
     <h1>Censo Nominal</h1><p>CENSIA · Vacunación 2026</p>
-  </div></div>
-  <nav role="tablist" aria-label="Secciones del censo">
+  </div><span id="tituloMovil" class="titulo-movil" aria-hidden="true">Captura de personas</span></div>
+  <nav id="navSecciones" role="tablist" aria-label="Secciones del censo">
     <button type="button" id="tab-captura" role="tab" aria-controls="captura" aria-selected="true" class="activo" data-tab="captura"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg><span>Personas</span></button>
     <button type="button" id="tab-seguimiento" role="tab" aria-controls="seguimiento" aria-selected="false" class="" data-tab="seguimiento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Seguimiento</span></button>
     <button type="button" id="tab-resumen" role="tab" aria-controls="resumen" aria-selected="false" class="" data-tab="resumen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Resumen</span></button>
@@ -68,6 +72,8 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     <button type="button" id="tab-existencias" role="tab" aria-controls="existencias" aria-selected="false" class="" data-tab="existencias"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span>Existencias</span></button>
     <button type="button" id="tab-usuarios" role="tab" aria-controls="usuarios" aria-selected="false" class="" data-tab="usuarios" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11l2 2 4-4"/></svg><span>Avisos</span></button>
   </nav>
+  <button type="button" id="btnMas" class="nav-mas" aria-expanded="false" aria-controls="navSecciones" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg><span>Más</span></button>
+  <button type="button" id="btnSesionMovil" class="ses-movil" aria-expanded="false" aria-controls="sesionChip" hidden>Sesión</button>
   <div class="sesion-chip" id="sesionChip" hidden><span id="sesUsuario"></span><a class="btn" id="btnEntrarPortal" style="text-decoration:none" href="https://nexo-sanitario.pages.dev/?ir=vacunacion" target="_top" rel="noopener" title="Entrar con su cuenta de Nexo Sanitario" hidden>Administrador</a><button type="button" class="btn sec" id="btnSalir">Salir</button></div>
 </div></header>
 
@@ -1906,6 +1912,57 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
   raiz.ReducirFoto = { reducir, LADO, BYTES_MAX };
 })(typeof window !== 'undefined' ? window : this);
 
+/* Barra de navegación en celular (pantallas de 600 px o menos): qué sección va abajo, qué va a «Más»
+ * y cuándo hay teclado en pantalla. Lógica pura.
+ * Navegador: window.BarraMovil; Node: module.exports.
+ */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica();
+  else raiz.BarraMovil = fabrica();
+})(this, function () {
+  // Las de uso diario en celular, en este orden; las demás se acomodan después o van a «Más».
+  const ORDEN_ABAJO = ['captura', 'seguimiento', 'esavi', 'imprimir'];
+  const CABEN_SIN_MAS = 5;
+  const LUGARES_CON_MAS = 4;
+  const TIPOS_CON_TECLADO = ['text', 'search', 'tel', 'email', 'number', 'password', 'url',
+    'date', 'datetime-local', 'month', 'time', 'week'];
+
+  /** visibles: secciones en orden de la página. → { abajo, mas } */
+  function repartir(visibles) {
+    const preferidas = ORDEN_ABAJO.filter(s => visibles.includes(s));
+    const demas = visibles.filter(s => !ORDEN_ABAJO.includes(s));
+    const ordenadas = preferidas.concat(demas);
+    if (visibles.length <= CABEN_SIN_MAS) return { abajo: ordenadas, mas: [] };
+    const abajo = ordenadas.slice(0, LUGARES_CON_MAS);
+    return { abajo, mas: visibles.filter(s => !abajo.includes(s)) };
+  }
+
+  /** ¿Al enfocar este elemento aparece el teclado (o un selector) del teléfono? */
+  function abreTeclado(el) {
+    if (!el || el.readOnly || el.disabled) return false;
+    if (el.isContentEditable) return true;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag !== 'INPUT') return false;
+    return TIPOS_CON_TECLADO.includes(String(el.type || 'text').toLowerCase());
+  }
+
+  /** Listas y fechas se eligen en un selector: al elegir ya no hay teclado aunque el foco siga ahí. */
+  function eligeSinTeclado(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'SELECT') return true;
+    return tag === 'INPUT' && ['date', 'datetime-local', 'month', 'time', 'week'].includes(String(el.type || '').toLowerCase());
+  }
+
+  /** Respaldo: si la parte visible baja de 3/4 de la ventana, hay teclado. */
+  function tecladoAbierto(alturaVisible, alturaVentana) {
+    return alturaVisible < alturaVentana * 0.75;
+  }
+
+  return { ORDEN_ABAJO, repartir, abreTeclado, eligeSinTeclado, tecladoAbierto };
+});
+
 </script>
 
 <!-- GENERADO por motor/empaquetar.js — no editar a mano. -->
@@ -2922,6 +2979,7 @@ $('#btnConsultarEnvio').addEventListener('click', async () => {
 });
 
 function pedirEntrada(aviso) {
+  terminarCarga();
   $('#entrada').hidden = false;
   $('#sesionChip').hidden = true;
   const m = $('#entradaMsg');
@@ -2944,6 +3002,8 @@ function aplicarPerfil() {
   $('#btnSalir').hidden = s.rol === 'UNIVERSAL';
   // Acceso general: el botón lleva a entrar con la cuenta del portal (perfil y ámbito propios).
   $('#btnEntrarPortal').hidden = s.rol !== 'UNIVERSAL';
+  $('#btnSesionMovil').textContent = s.rol === 'UNIVERSAL' ? 'General' : s.usuario;
+  $('#btnSesionMovil').hidden = false;
   document.body.dataset.perfil = s.captura ? 'unidad' : 'consulta';
   $('#tab-captura').hidden = !s.captura;
   $('#tab-usuarios').hidden = !s.administra;
@@ -2968,6 +3028,7 @@ function aplicarPerfil() {
     activarTab('seguimiento');
   }
   aplicarVista();
+  acomodarBarraMovil();
 }
 
 /** Ligas por público (?perfil=autoridades | operativo): solo ordenan el menú; los permisos son los de la sesión. */
@@ -2978,7 +3039,7 @@ const VISTAS = {
 function aplicarVista() {
   const vista = VISTAS[new URLSearchParams(location.search).get('perfil')];
   if (!vista) return;
-  const botones = [...document.querySelectorAll('nav button')];
+  const botones = [...document.querySelectorAll('nav button[data-tab]')];
   botones.forEach(b => { b.hidden = b.hidden || !vista.includes(b.dataset.tab); });
   const primero = botones.find(b => !b.hidden);
   if (primero) activarTab(primero.dataset.tab);
@@ -5418,13 +5479,16 @@ async function registrarEsaviUnidad() {
 function activarTab(nombre) {
   if (nombre !== 'captura') cerrarCamara();
   if (window.LectorQR) LectorQR.cerrar();
-  document.querySelectorAll('nav button').forEach(x => {
+  document.querySelectorAll('nav button[data-tab]').forEach(x => {
     const activo = x.dataset.tab === nombre;
     x.classList.toggle('activo', activo);
     x.setAttribute('aria-selected', String(activo));
     x.tabIndex = activo ? 0 : -1;
   });
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('activo', t.id === nombre));
+  cerrarMas();
+  marcarMas();
+  ponerTituloMovil(nombre);
   if (nombre === 'seguimiento') buscar();
   if (nombre === 'resumen') cargarResumen();
   if (nombre === 'esavi') { cargarEsavi(); cargarAlertas(); }
@@ -5644,11 +5708,11 @@ $('#fechaAplicacion').addEventListener('change', e => {
 });
 
 /* ---------- Eventos e inicio ---------- */
-document.querySelectorAll('nav button').forEach(b => {
+document.querySelectorAll('nav button[data-tab]').forEach(b => {
   b.tabIndex = b.classList.contains('activo') ? 0 : -1;
   b.onclick = () => activarTab(b.dataset.tab);
   b.addEventListener('keydown', e => {
-    const tabs = [...document.querySelectorAll('nav button')].filter(x => !x.hidden);
+    const tabs = [...document.querySelectorAll('nav button[data-tab]')].filter(x => !x.hidden);
     const i = tabs.indexOf(b);
     let siguiente;
     if (e.key === 'ArrowRight') siguiente = tabs[(i + 1) % tabs.length];
@@ -5658,6 +5722,93 @@ document.querySelectorAll('nav button').forEach(b => {
     if (siguiente) { e.preventDefault(); siguiente.focus(); activarTab(siguiente.dataset.tab); }
   });
 });
+
+/* ---------- Celular: secciones abajo, «Más» y teclado (motor/barra_movil.js) ---------- */
+/** Reparte las secciones visibles entre la barra de abajo y «Más»; se repite al cambiar el perfil. */
+function acomodarBarraMovil() {
+  if (!window.BarraMovil) return;
+  const botones = [...document.querySelectorAll('nav button[data-tab]')].filter(b => !b.hidden);
+  const { abajo, mas } = BarraMovil.repartir(botones.map(b => b.dataset.tab));
+  botones.forEach(b => {
+    b.classList.toggle('en-mas', mas.includes(b.dataset.tab));
+    // Solo la hoja de estilo del celular usa --orden; en computadora el orden sigue siendo el de la página.
+    b.style.setProperty('--orden', abajo.includes(b.dataset.tab) ? String(abajo.indexOf(b.dataset.tab)) : '0');
+  });
+  const nav = $('#navSecciones');
+  nav.style.setProperty('--n-abajo', String(abajo.length));
+  nav.style.setProperty('--col-mas', mas.length ? '64px' : '0px');
+  $('#btnMas').hidden = !mas.length;
+  marcarMas();
+}
+/** «Más» se marca cuando la sección activa está dentro de él. */
+function marcarMas() {
+  const activo = document.querySelector('nav button[data-tab].activo');
+  $('#btnMas').classList.toggle('activo', !!activo && activo.classList.contains('en-mas'));
+}
+/** En celular la barra de arriba lleva el título de la sección (el h2 queda para lectores de pantalla). */
+function ponerTituloMovil(nombre) {
+  const h2 = document.querySelector('#' + nombre + ' .page-heading h2');
+  if (h2) $('#tituloMovil').textContent = h2.textContent.trim();
+}
+/** Quita la pantalla de carga con los logos (solo existe en celular). */
+function terminarCarga() {
+  document.body.classList.add('cargado');
+}
+function cerrarSesionMovil() {
+  $('#sesionChip').classList.remove('abierto');
+  $('#btnSesionMovil').setAttribute('aria-expanded', 'false');
+}
+$('#btnSesionMovil').addEventListener('click', e => {
+  e.stopPropagation();
+  const abierto = $('#sesionChip').classList.toggle('abierto');
+  $('#btnSesionMovil').setAttribute('aria-expanded', String(abierto));
+});
+function cerrarMas() {
+  document.body.classList.remove('mas-abierto');
+  $('#btnMas').setAttribute('aria-expanded', 'false');
+}
+$('#btnMas').addEventListener('click', e => {
+  e.stopPropagation();
+  const abierto = document.body.classList.toggle('mas-abierto');
+  $('#btnMas').setAttribute('aria-expanded', String(abierto));
+});
+document.addEventListener('click', e => {
+  if (document.body.classList.contains('mas-abierto') && !e.target.closest('nav, #btnMas')) cerrarMas();
+  if ($('#sesionChip').classList.contains('abierto') && !e.target.closest('#sesionChip, #btnSesionMovil')) cerrarSesionMovil();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { cerrarMas(); cerrarSesionMovil(); } });
+// Mientras se escribe, la barra de abajo se esconde; vuelve tras una pausa para no parpadear entre campos.
+let esperaTeclado = 0;
+document.addEventListener('focusin', e => {
+  if (!window.BarraMovil || !BarraMovil.abreTeclado(e.target)) return;
+  clearTimeout(esperaTeclado);
+  document.body.classList.add('escribiendo');
+  cerrarMas();
+});
+document.addEventListener('focusout', () => {
+  clearTimeout(esperaTeclado);
+  esperaTeclado = setTimeout(() => {
+    if (!(window.BarraMovil && BarraMovil.abreTeclado(document.activeElement))) document.body.classList.remove('escribiendo');
+  }, 200);
+});
+// Al elegir en una lista o una fecha el foco se queda en el campo, pero ya no hay teclado: vuelve la barra.
+document.addEventListener('change', e => {
+  if (window.BarraMovil && BarraMovil.eligeSinTeclado(e.target)) document.body.classList.remove('escribiendo');
+});
+// Respaldo: si la parte visible se encoge mucho (teclado abierto), también se esconde. Si se había encogido
+// y vuelve a su altura completa (teclado cerrado con «atrás» sin soltar el campo), la barra regresa.
+if (window.visualViewport && window.BarraMovil) {
+  let altoMax = visualViewport.height, ancho = visualViewport.width, encogida = false;
+  visualViewport.addEventListener('resize', () => {
+    const alto = visualViewport.height;
+    if (visualViewport.width !== ancho) { ancho = visualViewport.width; altoMax = alto; encogida = false; }  // giro
+    altoMax = Math.max(altoMax, alto);
+    document.body.classList.toggle('teclado', BarraMovil.tecladoAbierto(alto, window.innerHeight));
+    if (alto < altoMax * 0.85) encogida = true;
+    else if (encogida && alto >= altoMax * 0.95) { encogida = false; document.body.classList.remove('escribiendo'); }
+  });
+}
+acomodarBarraMovil();
 
 // Asociar las etiquetas visibles a controles, incluidos los combos existentes.
 function asociarEtiquetas() {
@@ -5889,6 +6040,7 @@ let PINTADO = null;  // rol con el que ya se armó la pantalla
 let ESPERA = 5000;   // reintento cuando hay formulario pero no señal
 
 function pintarCatalogos() {
+  terminarCarga();
   prepararGeo();
   const elegido = $('#selEstatus').value;
   $('#selEstatus').innerHTML = CAT.estatus.map(s => `<option>${s}</option>`).join('');
@@ -5947,6 +6099,7 @@ async function arrancar() {
     else { CAT = recibido.catalogos; pintarCatalogos(); }
     pintarLotes();
     $('#estadoCatalogos').textContent = 'Catálogos disponibles';
+    $('#estadoCatalogos').dataset.ok = '1';  // en celular el aviso solo se ve mientras falta algo
     setTimeout(() => cargarLibreria('jsqr').catch(() => {}), 1500);  // lector QR listo en segundo plano
   } catch (e) {
     if (e && e.sesion) { CatalogosCENSIA.borrar(); return; }
@@ -5957,6 +6110,7 @@ async function arrancar() {
       return;
     }
     document.body.dataset.ready = 'error';
+    terminarCarga();
     $('#estadoCatalogos').textContent = 'No se pudieron cargar los catálogos';
     msg('Error al cargar catálogos: ' + e.message, true);
   }
