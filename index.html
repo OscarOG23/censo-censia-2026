@@ -77,6 +77,20 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
   <div class="sesion-chip" id="sesionChip" hidden><span id="sesUsuario"></span><a class="btn" id="btnEntrarPortal" style="text-decoration:none" href="https://nexo-sanitario.pages.dev/?ir=vacunacion" target="_top" rel="noopener" title="Entrar con su cuenta de Nexo Sanitario" hidden>Administrador</a><button type="button" class="btn sec" id="btnSalir">Salir</button></div>
 </div></header>
 
+<!-- Aviso de proceso: «Buscando…», «Cargando…», «Guardando…» y «Proceso guardado» (ver conAviso). -->
+<style>
+  .aviso-proceso { position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:60; display:flex; align-items:center; gap:10px;
+    padding:10px 18px; border-radius:999px; background:#123c2f; color:white; font-size:15px; font-weight:650; box-shadow:0 6px 20px rgba(0,0,0,.22); }
+  .aviso-proceso[hidden] { display:none; }
+  .aviso-proceso .aviso-icono { width:16px; height:16px; border-radius:50%; border:3px solid rgba(255,255,255,.35); border-top-color:white; animation:aviso-gira .8s linear infinite; }
+  .aviso-proceso.listo { background:#1b7a43; }
+  .aviso-proceso.listo .aviso-icono { animation:none; border:0; width:auto; height:auto; }
+  .aviso-proceso.listo .aviso-icono::before { content:'✓'; font-size:18px; }
+  @keyframes aviso-gira { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .aviso-proceso .aviso-icono { animation-duration:2.4s; } }
+</style>
+<div id="avisoProceso" class="aviso-proceso" role="status" aria-live="polite" hidden><span class="aviso-icono" aria-hidden="true"></span><span id="avisoTexto"></span></div>
+
 <div id="entrada" class="entrada" role="dialog" aria-modal="true" aria-labelledby="entradaTitulo" hidden>
   <div class="entrada-caja" id="frmEntrada">
     <h2 id="entradaTitulo">Censo Nominal CENSIA 2026</h2>
@@ -1060,8 +1074,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     const largo = (vertical ? caja.h : caja.w) - 2 * Math.min(MARGEN, (vertical ? caja.h : caja.w) * 0.05);
     const grueso = (vertical ? caja.w : caja.h) - 2 * Math.min(MARGEN, (vertical ? caja.w : caja.h) * 0.05);
     const fmax = Math.min(caja.fmax || grueso * 0.7, grueso * 0.9);
+    // En vertical el texto puede ir en varios renglones lado a lado (un lote largo no se recorta).
     const { lineas, tam } = ajustarTexto(valor, {
-      ancho: largo, alto: vertical ? fmax * INTERLINEA : grueso, fmax,
+      ancho: largo, alto: grueso, fmax,
       medir: (t, z) => fuente.widthOfTextAtSize(t, z),
     });
     if (!lineas.length) return;
@@ -1069,11 +1084,13 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     const arriba = altoPagina - caja.y;
     const color = rgb ? PDFLib.rgb(...rgb) : PDFLib.rgb(0, 0, 0);
 
-    if (vertical) {  // de abajo hacia arriba, centrado en la caja
-      const ancho = fuente.widthOfTextAtSize(lineas[0], tam);
-      pagina.drawText(lineas[0], {
-        x: caja.x + caja.w / 2 + tam * 0.35, y: abajo + (caja.h - ancho) / 2,
-        size: tam, font: fuente, color, rotate: PDFLib.degrees(90),
+    if (vertical) {  // de abajo hacia arriba, centrado en la caja; el primer renglón a la izquierda
+      lineas.forEach((linea, i) => {
+        const ancho = fuente.widthOfTextAtSize(linea, tam);
+        pagina.drawText(linea, {
+          x: caja.x + caja.w / 2 + tam * 0.35 + (i - (lineas.length - 1) / 2) * tam * INTERLINEA,
+          y: abajo + (caja.h - ancho) / 2, size: tam, font: fuente, color, rotate: PDFLib.degrees(90),
+        });
       });
       return;
     }
@@ -1090,6 +1107,14 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       pagina.drawText(linea, { x, y: base - i * tam * INTERLINEA, size: tam, font: fuente, color });
     });
   }
+
+  // Columnas angostas y altas que se escriben de abajo hacia arriba, como los encabezados girados del formato:
+  // nacimiento, edad, sexo, derechohabiencia, indígena (y del acompañante), FUM, y fecha, lote y caducidad de cada vacuna.
+  const VERTICALES = new Set(['nac_dia', 'nac_mes', 'nac_anio', 'edad', 'sexo', 'derechohabiencia', 'indigena', 'telefono',
+    'acomp_nac_dia', 'acomp_nac_mes', 'acomp_nac_anio', 'acomp_edad', 'acomp_sexo', 'acomp_derechohabiencia',
+    'fum_dia', 'fum_mes', 'fum_anio']);
+  /** La caja girada 90° si es más alta que ancha; las anchas siguen horizontales. */
+  const girada = caja => (caja && !caja.rot && caja.h > caja.w ? { ...caja, rot: 90 } : caja);
 
   /** Reparte una clave en cajitas: un carácter por cajita si alcanzan, si no todo en la primera. */
   function repartirClave(clave, cajas) {
@@ -1156,12 +1181,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
             repartirClave(texto(fila.campos[k]), caja).forEach((parte, n) =>
               // Dígitos siempre derechos y del mismo tamaño, aunque la celda del formato tenga texto girado.
               escribir(pagina, { ...caja[n], rot: 0, fmax: caja[0].fmax }, parte, { vert: 'centro', alin: 'centro' }));
-          } else escribir(pagina, caja, fila.campos[k]);
+          } else escribir(pagina, VERTICALES.has(k) ? girada(caja) : caja, fila.campos[k]);
         });
         Object.keys(fila.vacunas).forEach(clave => {
           const partes = fila.vacunas[clave];
           const color = fila.colores[clave];
-          Object.keys(partes).forEach(p => escribir(pagina, bloque.vacunas[clave][p], partes[p], color ? { rgb: color.rgb } : undefined));
+          Object.keys(partes).forEach(p => escribir(pagina, girada(bloque.vacunas[clave][p]), partes[p], color ? { rgb: color.rgb } : undefined));
         });
       });
     }
@@ -3003,6 +3028,42 @@ function guardarSesion(s) {
   SESION = s;
 }
 
+/* ---------- Aviso de proceso: la pantalla no se queda quieta mientras el servidor responde ---------- */
+// Lo que guarda muestra «Guardando…» desde el clic y «Proceso guardado» al confirmar; las consultas que tardan
+// más de un momento dicen «Buscando…» o «Cargando…». Lo que corre solo (en segundo plano) no avisa.
+const GUARDAN = new Set(['crearRegistro', 'actualizarRegistro', 'aplicacionRegistrar', 'previaRegistrar', 'previaActualizar',
+  'aplicacionCorregir', 'aplicacionEliminar', 'embarazoActualizar', 'cartillaRevisionRegistrar', 'cartillaEntregaRegistrar',
+  'cartillaEntregaAnular', 'cambiarEstatus', 'existenciasGuardar', 'estudioGuardar', 'estudioCambiarEstado',
+  'esaviRegistrarUnidad', 'esaviRegistrarLlamada', 'esaviMarcarEnviado', 'esaviActualizar', 'antirrabicaRegistrar',
+  'antirrabicaAnular', 'alertaAtender', 'personalAgregarApoyo', 'usuarioActualizar', 'usuariosCrearDesdeCatalogo',
+  'unidadesFijarCoordinaciones']);
+const CALLADAS = new Set(['buscarCP', 'buscarCalles', 'validarPersona', 'getLogos', 'codigoLibreria', 'inicioAplicacion',
+  'solicitudEstado', 'recursosAnexo', 'recursosEstudio', 'cerrarSesion', 'alertasListar', 'entrarConBoleto', 'modoAcceso', 'miSesion']);
+const AVISO = { activos: 0, ocultar: null };
+function avisoMostrar(texto, listo) {
+  const caja = $('#avisoProceso');
+  caja.className = 'aviso-proceso' + (listo ? ' listo' : '');
+  $('#avisoTexto').textContent = texto;
+  caja.hidden = false;
+}
+function conAviso(fn, promesa) {
+  if (CALLADAS.has(fn)) return promesa;
+  const guarda = GUARDAN.has(fn);
+  AVISO.activos++;
+  clearTimeout(AVISO.ocultar);
+  const espera = setTimeout(() => avisoMostrar(guarda ? 'Guardando…' : fn === 'pacienteBuscarAbrir' ? 'Buscando…' : 'Cargando…'), guarda ? 0 : 300);
+  const terminar = ok => {
+    clearTimeout(espera);
+    AVISO.activos = Math.max(0, AVISO.activos - 1);
+    if (ok && guarda) {
+      avisoMostrar('Proceso guardado', true);
+      AVISO.ocultar = setTimeout(() => { if (!AVISO.activos) $('#avisoProceso').hidden = true; }, 3000);
+    } else if (!AVISO.activos && !$('#avisoProceso').className.includes('listo')) $('#avisoProceso').hidden = true;
+  };
+  return promesa.then(v => { terminar(true); return v; }, e => { terminar(false); throw e; });
+}
+/* ---------- fin del aviso de proceso ---------- */
+
 const llamar = (fn, ...args) => {
   const pedido = { fn, args, ficha: SESION ? SESION.ficha : '' };
   const respuesta = (window.google && google.script && google.script.run)
@@ -3014,7 +3075,7 @@ const llamar = (fn, ...args) => {
       })
         .then(r => { if (!r.ok) throw new Error('Servidor no disponible (HTTP ' + r.status + ')'); return r.json(); })
         .then(r => { if (!r.ok) throw new Error(r.error); return r.valor; });
-  return respuesta.catch(e => {
+  return conAviso(fn, respuesta.catch(e => {
     const m = /^SESION:\s*(.*)$/.exec((e && e.message) || '');
     if (m) {
       guardarSesion(null);
@@ -3024,7 +3085,7 @@ const llamar = (fn, ...args) => {
       throw aviso;
     }
     throw e;
-  });
+  }));
 };
 window.addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.sesion) ev.preventDefault(); });
 
