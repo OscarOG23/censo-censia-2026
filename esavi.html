@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
 <script>window.API_CENSIA = "https://script.google.com/macros/s/AKfycbxYr4pUuz1Modhvhk4s8EvthEkN7upYnMMhzeQlfGkABLzWkx52XVit_bYkwYx4kipK/exec";</script>
+<script>window.ENCUESTA_SUPABASE = {"url":"https://oebcuxlgzdlwjfoxnliw.supabase.co/functions/v1/censia-publico","anon":"sb_publishable_AVfX6Qt05oapOIHmmv_wnA_7INumC-g"};</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -156,8 +157,23 @@
 const $ = s => document.querySelector(s);
 const token = new URLSearchParams(location.search).get('t') || '';
 
-// Mismo canal que la app publicada fuera de Google: POST sin cookies a la API de Apps Script (Api.js).
-const llamar = (fn, ...args) => fetch(window.API_CENSIA, {
+// Con window.ENCUESTA_SUPABASE ({url de la función censia-publico, anon}) la encuesta habla con Supabase: POST
+// {ruta, t, r}, sin cuenta y con la llave pública. Sin él, el mismo canal que la app publicada fuera de Google:
+// POST sin cookies a la API de Apps Script (Api.js).
+const RUTAS_SUPABASE = { encuestaInfo: 'encuesta-info', encuestaResponder: 'encuesta-responder' };
+const llamarSupabase = (fn, token, respuestas) => {
+  const c = window.ENCUESTA_SUPABASE;
+  const cuerpo = { ruta: RUTAS_SUPABASE[fn], t: token };
+  if (fn === 'encuestaResponder') cuerpo.r = respuestas;
+  return fetch(c.url, {
+    method: 'POST', credentials: 'omit',
+    headers: { 'Content-Type': 'application/json', apikey: c.anon, Authorization: 'Bearer ' + c.anon }, body: JSON.stringify(cuerpo)
+  }).then(r => r.json().catch(() => null).then(d => {
+    if (!r.ok || (d && d.error)) throw new Error((d && d.error) || 'Servicio no disponible, intente más tarde');
+    return d;
+  }));
+};
+const llamar = (fn, ...args) => window.ENCUESTA_SUPABASE ? llamarSupabase(fn, ...args) : fetch(window.API_CENSIA, {
   method: 'POST', credentials: 'omit', redirect: 'follow',
   headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn, args })
 }).then(r => { if (!r.ok) throw new Error('Servicio no disponible, intente más tarde'); return r.json(); })

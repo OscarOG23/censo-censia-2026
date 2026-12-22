@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
 <script>window.API_CENSIA = "https://script.google.com/macros/s/AKfycbxYr4pUuz1Modhvhk4s8EvthEkN7upYnMMhzeQlfGkABLzWkx52XVit_bYkwYx4kipK/exec";</script>
+<script>window.CAPTURA_SUPABASE = {"url":"https://oebcuxlgzdlwjfoxnliw.supabase.co/functions/v1/censia-publico","anon":"sb_publishable_AVfX6Qt05oapOIHmmv_wnA_7INumC-g","cp":"assets/catalogos/cp.json?v=0840bdd31deb","jsqr":"assets/vendor/jsqr-1.4.0-bc40c8a15196.js"};</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -393,7 +394,33 @@ const $ = s => document.querySelector(s);
 // El comprobante permite continuar en este navegador sin consultar expedientes por CURP.
 const solicitudPublica = sessionStorage.getItem('censiaEnvioPaciente') || crypto.randomUUID();
 sessionStorage.setItem('censiaEnvioPaciente', solicitudPublica);
-const llamar = (fn, ...args) => fetch(window.API_CENSIA, {
+let catalogoCp = null;
+async function buscarCPSupabase(clave) {
+  clave = String(clave || '').trim();
+  if (!/^\d{5}$/.test(clave)) throw new Error('El código postal debe tener 5 dígitos');
+  if (!catalogoCp) {
+    const r = await fetch(window.CAPTURA_SUPABASE.cp);
+    if (!r.ok) throw new Error('No se pudo leer el catálogo de códigos postales');
+    catalogoCp = await r.json();
+  }
+  const filas = catalogoCp.filas.filter(f => f[0] === clave);
+  return { cp: clave, estado: filas.length ? filas[0][4] : '', municipio: filas.length ? filas[0][3] : '',
+    colonias: filas.map(f => ({ colonia: f[1], tipo: f[2], ciudad: f[5] })) };
+}
+function llamarSupabase(fn, ...args) {
+  const c = window.CAPTURA_SUPABASE;
+  if (fn === 'buscarCP' && c.cp) return buscarCPSupabase(args[0]);
+  const cuerpo = fn === 'capturaPacienteCrear' ? { ruta: 'captura-crear', datos: args[0] } : { ruta: fn };
+  return fetch(c.url, {
+    method: 'POST', credentials: 'omit',
+    headers: { 'Content-Type': 'application/json', apikey: c.anon, Authorization: 'Bearer ' + c.anon },
+    body: JSON.stringify(cuerpo)
+  }).then(r => r.json().catch(() => null).then(d => {
+    if (!r.ok || (d && d.error)) throw new Error((d && d.error) || 'Servicio no disponible, intente más tarde');
+    return d;
+  }));
+}
+const llamar = (fn, ...args) => window.CAPTURA_SUPABASE ? llamarSupabase(fn, ...args) : fetch(window.API_CENSIA, {
   method: 'POST', credentials: 'omit', redirect: 'follow',
   headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn, args })
 }).then(r => r.json()).then(r => { if (!r.ok) throw new Error(r.error); return r.valor; });
@@ -440,6 +467,16 @@ $('#nombrePendiente').addEventListener('change', e => {
 let jsqrCargando = null;
 function cargarJsQR() {
   if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (window.CAPTURA_SUPABASE && window.CAPTURA_SUPABASE.jsqr) {
+    jsqrCargando = jsqrCargando || new Promise((ok, err) => {
+      const s = document.createElement('script');
+      s.src = window.CAPTURA_SUPABASE.jsqr;
+      s.onload = () => (window.jsQR ? ok(window.jsQR) : err(new Error('No se pudo cargar el lector')));
+      s.onerror = () => err(new Error('No se pudo cargar el lector'));
+      document.head.appendChild(s);
+    }).catch(e => { jsqrCargando = null; throw e; });
+    return jsqrCargando;
+  }
   jsqrCargando = jsqrCargando || llamar('codigoLibreria', 'jsqr').then(b64 => {
     const s = document.createElement('script');
     s.textContent = new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
