@@ -3001,7 +3001,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
 });
 
 </script>
-<script>window.SUPABASE_CENSIA = {"url":"https://oebcuxlgzdlwjfoxnliw.supabase.co","anon":"sb_publishable_AVfX6Qt05oapOIHmmv_wnA_7INumC-g","localidades":"assets/catalogos/localidades.json?v=fbf4ba7823c9","cp":"assets/catalogos/cp.json?v=0840bdd31deb","calles":"assets/catalogos/calles.json?v=0a9b6f56a220","unidadesGeo":"assets/catalogos/unidades_geo.json?v=9c2ba05dda1f","nutricion":"assets/catalogos/nutricion.js?v=ba2a866e21f2"};</script>
+<script>window.SUPABASE_CENSIA = {"url":"https://oebcuxlgzdlwjfoxnliw.supabase.co","anon":"sb_publishable_AVfX6Qt05oapOIHmmv_wnA_7INumC-g","nexo":"https://nexo-sanitario.pages.dev/","localidades":"assets/catalogos/localidades.json?v=fbf4ba7823c9","cp":"assets/catalogos/cp.json?v=0840bdd31deb","calles":"assets/catalogos/calles.json?v=0a9b6f56a220","unidadesGeo":"assets/catalogos/unidades_geo.json?v=9c2ba05dda1f","nutricion":"assets/catalogos/nutricion.js?v=ba2a866e21f2"};</script>
 <script>window.API_CENSIA = "https://script.google.com/macros/s/AKfycbxYr4pUuz1Modhvhk4s8EvthEkN7upYnMMhzeQlfGkABLzWkx52XVit_bYkwYx4kipK/exec";</script>
 <meta charset="UTF-8">
 <meta name="referrer" content="no-referrer">
@@ -3015,6 +3015,14 @@ window.BOLETO_PORTAL = (function () {
     u.searchParams.delete('boleto');
     history.replaceState(null, '', u.pathname + u.search + u.hash);
     return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(b) ? b : '';
+  } catch (e) { return ''; }
+})();
+// Pase de Nexo (con Supabase): viene en el fragmento, dura un minuto y sirve una vez. También se quita de la dirección.
+window.PASE_NEXO = (function () {
+  try {
+    var m = /^#pase=([0-9a-f]{64})$/.exec(location.hash);
+    if (/^#pase=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    return m ? m[1] : '';
   } catch (e) { return ''; }
 })();
 // La pantalla de carga del celular nunca se queda más de 6 s, aunque falle el resto de la página.
@@ -3094,8 +3102,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
 <div id="entrada" class="entrada" role="dialog" aria-modal="true" aria-labelledby="entradaTitulo" hidden>
   <div class="entrada-caja" id="frmEntrada">
     <h2 id="entradaTitulo">Censo Nominal CENSIA 2026</h2>
-    <p class="hint">Se entra con su cuenta de Nexo Sanitario, el portal de la jurisdicción. Ahí se dan el perfil y las unidades de cada persona.</p>
-    <a class="btn" id="btnPortal" style="text-decoration:none" href="https://nexo-sanitario.pages.dev/?ir=vacunacion" target="_top" rel="noopener">Entrar con Nexo Sanitario</a>
+    <p class="hint">Se entra con su cuenta de Nexo Sanitario: el mismo usuario y contraseña. Si aún no tiene, ahí mismo la crea.</p>
+    <a class="btn" id="btnPortal" style="text-decoration:none" href="https://nexo-sanitario.pages.dev/?ir=vacunacion" target="_top" rel="noopener">Iniciar sesión o crear cuenta</a>
+    <button class="btn sec" type="button" id="btnSinCuenta" hidden>Capturar sin cuenta</button>
     <form id="frmNexo" hidden>
       <div class="campo">RFC o usuario de Nexo <input id="nxUsuario" autocomplete="username" autocapitalize="characters" spellcheck="false" required></div>
       <div class="campo">Contraseña <input id="nxClave" type="password" autocomplete="current-password" required></div>
@@ -5117,7 +5126,7 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
  *   · cuenta de Nexo (RFC y contraseña): vive solo en memoria, como hoy la ficha;
  *   · anónima para capturar sin cuenta: el token de renovación se guarda en el dispositivo (censia.anonimo) y se
  *     reusa, para no dar de alta un usuario anónimo por visita (Supabase limita las altas anónimas por IP).
- * SesionNexo.crear({url, anon, fetch, guardar}) -> {entrar, anonima, renovar, salir, elegirPuesto, encabezados, actual}
+ * SesionNexo.crear({url, anon, fetch, guardar}) -> {entrar, entrarConPase, anonima, renovar, salir, elegirPuesto, encabezados, actual}
  * guardar: {leer(k), escribir(k, v), borrar(k)}; por omisión localStorage.
  * Navegador: window.SesionNexo; Node: module.exports.
  */
@@ -5186,6 +5195,14 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
       return tomar(d, { anonimo: false, usuario: String(usuario).trim(), puesto: '' });
     }
 
+    /** Pase de un solo uso que dio Nexo al regresar aquí: la función censia-pase lo cambia por la huella con que Auth abre la sesión. */
+    async function entrarConPase(codigo) {
+      const r = await pedir(url + '/functions/v1/censia-pase', { method: 'POST', headers: { apikey: anon, 'Content-Type': 'application/json' }, body: JSON.stringify({ codigo }) });
+      const p = await r.json().catch(() => ({}));
+      if (!r.ok || !p.token_hash) throw new Error(p.error || 'No se pudo abrir su sesión; vuelva a entrar.');
+      return tomar(await auth('/verify', { type: 'magiclink', token_hash: p.token_hash }), { anonimo: false, usuario: p.usuario || '', puesto: '' });
+    }
+
     async function anonima() {
       const guardado = almacen.leer(CLAVE_ANONIMO);
       if (guardado) {
@@ -5231,7 +5248,7 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
 
     function actual() { return sesion ? { anonimo: sesion.anonimo, usuario: sesion.usuario, puesto: sesion.puesto } : null; }
 
-    return { entrar, anonima, renovar, salir, elegirPuesto, encabezados, actual };
+    return { entrar, entrarConPase, anonima, renovar, salir, elegirPuesto, encabezados, actual };
   }
 
   return { crear, usuarioACorreo, esRFC, CLAVE_ANONIMO };
@@ -5357,6 +5374,12 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
 
     async function inicio(version) {
       if (!sesion.actual()) await sesion.anonima();
+      const quien = sesion.actual();
+      // Una cuenta de Nexo puede ocupar varios puestos: la base dice cuál tiene el perfil de CENSIA.
+      if (quien && !quien.anonimo && !quien.puesto) {
+        const puesto = await rpc('censia_mi_puesto', {}).catch(e => { if (/^SESION/.test(e.message)) throw e; return ''; });
+        if (puesto) sesion.elegirPuesto(puesto);
+      }
       const m = await rpc('censia_mi_sesion', {});
       // La versión guardada en el dispositivo = la de la base + la URL de localidades (cambia con su huella).
       const [deBase, deLocalidades] = String(version || '').split('|');
@@ -7069,6 +7092,17 @@ $('#btnConsultarEnvio').addEventListener('click', async () => {
   } finally { btn.disabled = false; btn.removeAttribute('aria-busy'); }
 });
 
+/** Dirección de Nexo si la entrada es la suya; '' si se entra aquí mismo. */
+const urlNexo = () => (window.SUPABASE_CENSIA && window.SUPABASE_CENSIA.nexo) || '';
+const SIN_CUENTA_ELEGIDO = 'censia.sinCuenta';
+const eligioSinCuenta = () => { try { return sessionStorage.getItem(SIN_CUENTA_ELEGIDO) === '1'; } catch (e) { return true; } };
+$('#btnSinCuenta').addEventListener('click', async () => {
+  try { sessionStorage.setItem(SIN_CUENTA_ELEGIDO, '1'); } catch (e) { /* sin almacenamiento: volverá a preguntar */ }
+  $('#entrada').hidden = true;
+  $('#sesionChip').hidden = !SESION;
+  if (!SESION) await arrancar();
+});
+
 function pedirEntrada(aviso) {
   terminarCarga();
   $('#entrada').hidden = false;
@@ -7077,7 +7111,11 @@ function pedirEntrada(aviso) {
   m.textContent = aviso || '';
   m.className = 'msg' + (aviso ? ' err' : '');
   // Con Supabase se entra aquí mismo con RFC y contraseña de Nexo; sin cuenta se puede volver a capturar.
-  const nexo = !!window.SUPABASE_CENSIA;
+  // La entrada es la de Nexo (SUPABASE_CENSIA.nexo); el formulario de aquí queda solo donde no hay portal (demostración local).
+  const portal = !window.SUPABASE_CENSIA || urlNexo();
+  const nexo = !portal;
+  if (urlNexo()) $('#btnPortal').href = urlNexo() + '?ir=vacunacion';
+  $('#btnSinCuenta').hidden = !urlNexo();
   $('#btnPortal').hidden = nexo;
   $('#frmNexo').hidden = !nexo;
   $('#btnCancelarNexo').hidden = !(nexo && SESION && SESION.anonimo);
@@ -7116,6 +7154,7 @@ $('#btnEntrarPortal').addEventListener('click', ev => {
 
 $('#btnSalir').addEventListener('click', async () => {
   if (window.SUPABASE_CENSIA) await supabase_().sesion.salir();
+  if (urlNexo()) { guardarSesion(null); return location.assign(urlNexo() + '?ir=vacunacion&salir=1'); }
   else { try { await llamar('cerrarSesion'); } catch (e) { /* la sesión se borra de todos modos */ } }
   guardarSesion(null);
   location.reload();
@@ -10880,10 +10919,15 @@ async function arrancar() {
     if (window.BOLETO_PORTAL) {
       const boleto = window.BOLETO_PORTAL;
       window.BOLETO_PORTAL = '';
-      if (window.SUPABASE_CENSIA) return pedirEntrada('Para continuar, escriba aquí su usuario y contraseña de Nexo.');
+      if (window.SUPABASE_CENSIA) return pedirEntrada(urlNexo() ? 'Para continuar, inicie sesión.' : 'Para continuar, escriba aquí su usuario y contraseña de Nexo.');
       try { guardarSesion(await llamar('entrarConBoleto', boleto)); }
       catch (e) { return pedirEntrada(e.message); }
     }
+    if (window.SUPABASE_CENSIA && window.PASE_NEXO) {
+      const pase = window.PASE_NEXO;
+      window.PASE_NEXO = '';
+      try { await supabase_().sesion.entrarConPase(pase); } catch (e) { return pedirEntrada(e.message); }
+    } else if (urlNexo() && !supabase_().sesion.actual() && !eligioSinCuenta()) return pedirEntrada();
     let guardado = CatalogosCENSIA.leer();
     // Solo en el acceso general: con cuenta del portal nada se muestra antes de validar.
     if (!PINTADO && guardado && guardado.sesion && !(SESION && SESION.ficha)) {
