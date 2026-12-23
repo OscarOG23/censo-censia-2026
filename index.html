@@ -3019,6 +3019,8 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
             <div class="campo ancho" id="dxMotivoCampo" hidden>Motivo de la corrección <input id="dxMotivo" maxlength="200" autocomplete="off" placeholder="P. ej. lote mal escrito, fecha equivocada, otra persona aplicó"></div>
             <div class="campo dx-aplicada" id="dxGrupoSisCampo" hidden>Grupo para el informe SIS <select id="dxGrupoSis"></select></div>
           </div>
+          <div id="dxVihCampo" hidden><label><input type="checkbox" id="dxVih"> Confirmo que la persona vive con VIH (dato confidencial)</label></div>
+          <p class="hint" id="dxVihCruce" role="status"></p>
           <div id="dxRiesgo" hidden>
             <div class="campo">¿Tiene comorbilidades? <select id="dxTieneComorbilidades"><option value="">Seleccione…</option><option value="SI">Sí</option><option value="NO">No</option><option value="NO SABE">No sabe</option></select></div>
             <div id="dxComorbilidades" class="grid" hidden></div>
@@ -5840,9 +5842,34 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
     return '';
   }
 
+  const esVphVIH = vacuna => /^VPH .*\bVIH\b/.test(norm(vacuna || ''));
+  const tieneVIH = v => dependencias().campana.comorbilidades(v).indexOf('VIH') >= 0;
+
+  /** Aviso (no bloquea) al elegir una vacuna: compara el VIH con las demás dosis de la persona en el nominal. '' si no hay nada que decir. */
+  function cruceVIH(vacunas, vacuna) {
+    const v = norm(vacuna || ''), lista = vacunas || [];
+    const cual = x => x.vacuna + (x.fecha ? ', ' + x.fecha : '');
+    const consta = lista.find(x => tieneVIH(x) || esVphVIH(x.vacuna));
+    const ya = consta ? 'Ya consta VIH en su expediente (' + cual(consta) + ').' : '';
+    if (!esVphVIH(v)) {
+      if (!ya) return '';
+      if (/COVID|INFLU/.test(v)) return ya + ' Si lo confirma, márquelo en las comorbilidades.';
+      return v === 'VPH' ? ya + ' De 11 a 49 años le corresponde la serie de 3 dosis de VPH con VIH.' : '';
+    }
+    const sin = lista.find(x => norm(x.tieneComorbilidades || '') === 'NO');
+    const otra = lista.find(x => /^VPH/.test(norm(x.vacuna)) && !esVphVIH(x.vacuna));
+    return [ya, sin ? 'Revise: en ' + sin.vacuna + ' (' + sin.fecha + ') se registró sin comorbilidades.' : '',
+      ya || sin ? '' : 'No hay otro registro de VIH en su expediente.',
+      otra ? 'Ya tiene ' + otra.vacuna + (otra.fecha ? ' (' + otra.fecha + ')' : '') + '; la serie por VIH se registra además.' : ''].filter(Boolean).join(' ');
+  }
+
   /** COVID-19 e influenza: comorbilidades, grupo de reporte y presentación. {error, campos}: los campos normalizados
    *  que se guardan con la dosis (no cambia `a`). Otras vacunas: {error: '', campos: {}}. */
   function datosCampana(p, a) {
+    if (esVphVIH(a.vacuna)) {
+      return norm(a.tieneComorbilidades || '') === 'SI' && tieneVIH(a) ? { error: '', campos: { tieneComorbilidades: 'SI', comorbilidades: '["VIH"]' } }
+        : { error: 'Confirme que la persona vive con VIH para registrar esta vacuna', campos: {} };
+    }
     if (!/COVID|INFLU/i.test(a.vacuna || '')) return { error: '', campos: {} };
     const { esquema, campana } = dependencias();
     const falla = error => ({ error: error, campos: {} });
@@ -5992,7 +6019,7 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
     return out;
   }
 
-  return { aplicacion, persona, revisarPersona, normalizarDatos, datosCampana, nutricion, completarAplicada, loteManual, coincideBio, erroresCurp,
+  return { aplicacion, persona, revisarPersona, normalizarDatos, datosCampana, cruceVIH, nutricion, completarAplicada, loteManual, coincideBio, erroresCurp,
     prefijoCurp, consonantesCurp, digitoVerificadorCurp, GRUPOS_SIS };
 });
 
@@ -7459,7 +7486,8 @@ async function abrirCorreccion(id) {
     $('#dxVacunador').insertAdjacentHTML('afterbegin', `<option value="${esc(v.idVacunador)}">${esc(v.vacunador || v.idVacunador)} (ya no está activo)</option>`);
   }
   $('#dxVacunador').value = v.idVacunador || '';
-  ['#dxProductoCampo', '#dxRiesgo', '#dxGrupoSisCampo'].forEach(s => { $(s).hidden = true; });
+  $('#dxVihCruce').textContent = '';
+  ['#dxProductoCampo', '#dxRiesgo', '#dxVihCampo', '#dxGrupoSisCampo'].forEach(s => { $(s).hidden = true; });
   caja.querySelectorAll('.dx-somato').forEach(x => { x.hidden = true; });
   ['#dxDonde', '#dxLugar'].forEach(s => { $(s).closest('.campo').hidden = true; });
   $('#dxMotivoCampo').hidden = false;
@@ -7561,7 +7589,16 @@ function gruposSis(nombre) {
   return [];
 }
 
+/** VPH por VIH: pide confirmar la condición; el cruce con sus demás dosis solo se muestra con cuenta. */
+function pintarVIH() {
+  const nombre = $('#dxVacuna').value, aplicada = MODO_DOSIS === 'APLICADA';
+  $('#dxVihCampo').hidden = !(aplicada && /^VPH .*VIH/i.test(nombre));
+  $('#dxVih').checked = false;
+  $('#dxVihCruce').textContent = aplicada && !sinCuenta() ? ValidarCaptura.cruceVIH(EXP.vacunas, nombre) : '';
+}
+
 function alCambiarVacunaDosis(dosis) {
+  pintarVIH();
   const nombre = $('#dxVacuna').value;
   const esCovid = /COVID/i.test(nombre), esInfluenza = /INFLUENZA/i.test(nombre);
   $('#dxProductoCampo').hidden = MODO_DOSIS !== 'APLICADA' || !esCovid;
@@ -7707,8 +7744,8 @@ async function guardarDosis() {
           lugarAplicacion: $('#dxDonde').value === 'FUERA'
             ? ['FUERA DE LA UNIDAD', $('#dxLugar').value.trim()].filter(Boolean).join(' · ') : $('#dxLugar').value.trim(),
           producto: /COVID/i.test(base.vacuna) ? $('#dxProducto').value : '',
-          tieneComorbilidades: $('#dxRiesgo').hidden ? '' : $('#dxTieneComorbilidades').value,
-          comorbilidades: $('#dxRiesgo').hidden || $('#dxTieneComorbilidades').value !== 'SI' ? [] :
+          tieneComorbilidades: !$('#dxVihCampo').hidden ? ($('#dxVih').checked ? 'SI' : '') : $('#dxRiesgo').hidden ? '' : $('#dxTieneComorbilidades').value,
+          comorbilidades: !$('#dxVihCampo').hidden ? ($('#dxVih').checked ? ['VIH'] : []) : $('#dxRiesgo').hidden || $('#dxTieneComorbilidades').value !== 'SI' ? [] :
             [...document.querySelectorAll('#dxComorbilidades input:checked')].map(c => c.value),
           personalSalud: $('#dxRiesgo').hidden ? '' : $('#dxPersonalSalud').checked ? 'SI' : 'NO',
           grupoReporte: $('#dxRiesgo').hidden ? '' : $('#dxGrupoReporte').value,
