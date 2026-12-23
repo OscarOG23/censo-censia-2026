@@ -43,9 +43,11 @@
     const unidad = abiertos[0].unidad;
     const resto = abiertos.reduce((t, a) => t + Number(a.restante), 0);
     const cuantos = plural(abiertos.length, 'abierto', 'abiertos');
-    if (unidad === 'ml') return cuantos + ' (' + cifra(resto) + ' mL ≈ ' + cifra(aDosis(resto, 'ml')) + ' dosis)';
+    const personas = abiertos.reduce((t, a) => t + (Number(a.personas) || 0), 0);
+    const usado = personas ? ' · aplicado a ' + plural(personas, 'persona', 'personas') : '';
+    if (unidad === 'ml') return cuantos + ' (' + cifra(resto) + ' mL ≈ ' + cifra(aDosis(resto, 'ml')) + ' dosis)' + usado;
     const vence = abiertos.map(a => a.vence).filter(esISO).sort()[0];
-    return cuantos + ' (' + cifra(resto) + ' dosis' + (vence ? ', vence ' + fecha(vence) : '') + ')';
+    return cuantos + ' (' + cifra(resto) + ' dosis' + (vence ? ', vence ' + fecha(vence) : '') + ')' + usado;
   }
 
   function filas(existencias, hoy) {
@@ -453,7 +455,7 @@ window.ACTA_INACTIVACION = {"_origen":"docs/referencias_2026/Anexos_MV_2026_vias
 window.ACTA_ARF = {"_origen":"docs/referencias_2026/Anexos_MV_2026_vias.xlsx, hoja ANEXO I (herramientas/textos_acta.py)","anexo":"ANEXO I","titulo":"ACTA ADMINISTRATIVA CIRCUNSTANCIADA DE ACCIDENTE DE RED DE FRÍO","numero":"Número de Acta {numero}","apertura":"En la ciudad de {ciudad} siendo las {hora} del día {dia} de {mes} del año {anio}, Los C. {responsable}, con cargo {cargo}, se constituye en las oficinas de {unidad}, ubicadas en {ciudad} con objeto de levantar la presente acta con motivo de sustentar la afectación de biológico por Accidente de Red de Frío (ARF). Acto seguido el personal antes mencionado se identifica con la credencial de elector No. ____. C. {testigo1} Credencial de elector No. ____ C. {testigo2}, credencial de elector no. ____ C. ____ documento en el que aparece su fotografía, nombre y firma, el cual se tiene a la vista, se examina y entrega al portador, documentos que se anexan a la presente en copia simple. Enterado el declarante del motivo de la presente acta, protestan en términos de ley para conducirse con verdad y apercibido de las penas en que incurren los que declaran con falsedad del Artículo 247, Fracción I, del Código Penal Federal y el Artículo 23 de la Ley Federal de Responsabilidades Administrativas y con relación con lo que se pretende hacer constar en la presente acta, a continuación, se hacen constar los siguientes:","hechosTitulo":"HECHOS Y DECLARACIONES","declarante":"En uso de la palabra el C. {responsable}, con el carácter ya señalado, por sus generalidades dijo llamarse como indica de ____años de edad, estado civil ____, originario de ____, ____, con domicilio en ____, numero____, colonia ____, ____, C.P. ____, identificándose con credencial de elector número ____, expresando bajo protesta de decir la verdad declara;","relato":"El día {arfDia} del mes de {arfMes} del año {arfAnio} a las {arfHora} hrs. se registró en {lugar} los siguientes hechos: {hechos}","excursion":"A continuación los datos resumidos de la excursión de temperatura","registros":{"encabezados":["","Datos del último registro de temperatura en rango normado (antes del accidente).","Datos de resguardo de la vacuna en rango de temperatura normado después del accidente"],"filas":["Fecha(dd/mm/aa)","Hora","Temperatura (°C)","Instrumento de corroboración"]},"tiempo":"Tiempo de exposición de la vacuna fuera de rango","extrema":"Temperatura máxima (o mínima) alcanzada de la vacuna fuera de rango","instrumento":"Instrumento de Corroboración","ambienteMaxima":"Temperatura ambiental máxima","ambienteMinima":"Temperatura ambiental mínima","notaDatalogger":"En el caso de que el instrumento de corroboración de temperatura sea el datalogger, es necesario enviar la tabla de datos, donde se especifique día, hora y °C de los días involucrados durante el ARF.","vacunasTitulo":"Descripción de vacunas involucradas en el ARF","encabezados":["Nombre de la vacuna","Laboratorio productor","Lote","Caducidad","Total de Frascos","Total de dosis","Precio unitario","Precio total"],"total":"TOTAL","previo":"¿Las vacunas accidentadas han sufrido un ARF previo?: {previo} En caso de que si indique el No. De Folio del ARF previo: {folioPrevio}","notaCovid":"* Las temperaturas de congelación o ultracongelación deberán estar en apego a las Guías Técnicas de COVID-19 disponibles en https://vacunacovid.gob.mx/wordpress/documentos-de-consulta/","cierre":"Manifestando que es todo lo que tiene que declarar previa lectura de la declaración la ratifica y firma para su constancia. De acuerdo con el Manual de Procedimientos de Vacunación Universal Vigente, Capítulo “CADENA DE FRÍO” accidentes en la cadena de frío y que dice: durante el desarrollo normal de las actividades en los servicios de inmunizaciones, es probable que se presenten situaciones de emergencia en las unidades refrigerantes; estas situaciones generalmente se presentan por descompostura de la unidad refrigerante; en situaciones generalmente se presentan descompostura de la unidad refrigerante o por interrupción de la energía eléctrica. Para ellos se debe disponer de un plan de acción en caso de contingencias que afecten las vacunas. En razón de lo anterior y toda vez que no existe algún otro asunto que tratar, se declara concluida la presente acta siendo las ____horas con____minutos del día, mes y año de su inicio, firmando calce y margen quienes en ella intervinieron para debida constancia legal.","firmas":{"titulo":"FIRMAS","responsable":"Nombre Responsable de la Unidad","redFrio":"Nombre Responsable de Red de Frío","testigos":"TESTIGOS DE ASISTENCIA","nombre":"Nombre"}};
 </script>
 <script>window.RECURSOS_CENSIA = {"jsqr":"assets/vendor/jsqr-1.4.0-bc40c8a15196.js","esaviXlsm":"assets/esavi/mascara-esavi-85b02e6fceed.xlsm"};</script>
-<script>window.RECURSOS_INFORMES = {"PlantillaSisUnidadMedica":"assets/informes/PlantillaSisUnidadMedica-3cc02a1c5777.txt","PlantillaSis06P":"assets/informes/PlantillaSis06P-6d0cca24d8bf.txt","PlantillaCampana":"assets/informes/PlantillaCampana-a094467c7a89.txt","PlantillaCensoCartillas":"assets/informes/PlantillaCensoCartillas-53214d4f6d4c.txt","FondoAnexo1A":"assets/informes/FondoAnexo1A-d234f9f30ba2.txt","FondoAnexo1B":"assets/informes/FondoAnexo1B-47531a1dd3b8.txt","FondoAnexo1C":"assets/informes/FondoAnexo1C-46a3552f19e0.txt","MapaAnexos":"assets/informes/MapaAnexos-9a978e7f6bf6.txt","LetraAnexos":"assets/informes/LetraAnexos-224518ee347d.txt","LibPdfLib":"assets/informes/LibPdfLib-d2c67d9366ca.txt","LibFontkit":"assets/informes/LibFontkit-9e3e4140ddb5.txt","FondoEsavi":"assets/informes/FondoEsavi-c965cf3bd68f.txt","MapaEsavi":"assets/informes/MapaEsavi-1ef87ddb6d76.txt"};</script>
+<script>window.RECURSOS_INFORMES = {"PlantillaSisUnidadMedica":"assets/informes/PlantillaSisUnidadMedica-3cc02a1c5777.txt","PlantillaSis06P":"assets/informes/PlantillaSis06P-6d0cca24d8bf.txt","PlantillaCampana":"assets/informes/PlantillaCampana-a094467c7a89.txt","PlantillaCensoCartillas":"assets/informes/PlantillaCensoCartillas-8268d286be42.txt","PlantillaExistencias":"assets/informes/PlantillaExistencias-28aafe3fc5c9.txt","FondoAnexo1A":"assets/informes/FondoAnexo1A-d234f9f30ba2.txt","FondoAnexo1B":"assets/informes/FondoAnexo1B-47531a1dd3b8.txt","FondoAnexo1C":"assets/informes/FondoAnexo1C-46a3552f19e0.txt","MapaAnexos":"assets/informes/MapaAnexos-9a978e7f6bf6.txt","LetraAnexos":"assets/informes/LetraAnexos-224518ee347d.txt","LibPdfLib":"assets/informes/LibPdfLib-d2c67d9366ca.txt","LibFontkit":"assets/informes/LibFontkit-9e3e4140ddb5.txt","FondoEsavi":"assets/informes/FondoEsavi-c965cf3bd68f.txt","MapaEsavi":"assets/informes/MapaEsavi-1ef87ddb6d76.txt"};</script>
 <script>
 /* Informe mensual SINBA-SIS-CE-H · Sección III, hoja 8 "Aplicación de biológicos" (Máscara 2026).
  * Convierte las dosis APLICADAS en la unidad durante el mes en las 376 variables de la máscara
@@ -1808,6 +1810,58 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
   return { crear, registros, vacunasPorFolio, aplicacionDeFila, ANEXOS };
 });
 
+/* Formato oficial Existencias_PVU lleno con el concentrado de la base (jst_api.censia_existencias_concentrado).
+ * Mismas celdas que app/Existencias.js (Apps Script), sin depender de Google.
+ *   FormatoExistencias.llenar(xmlHoja, 'SSA' | 'IMSS B', renglones, hoy 'aaaa-mm-dd') -> xml
+ *     renglones = [{biologico, lote, caducidad, camara, unidades, notas: []}]
+ *   FormatoExistencias.HOJAS = { 'SSA': { archivo, … }, 'IMSS B': { … } }
+ * Navegador: window.FormatoExistencias; Node: module.exports.
+ */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica();
+  else raiz.FormatoExistencias = fabrica();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const PRIMERA = 9;
+  const HOJAS = {
+    'SSA': { archivo: 'xl/worksheets/sheet1.xml', filas: 56, camara: 'H', unidades: 'I', total: 'J', notas: 'K' },
+    'IMSS B': { archivo: 'xl/worksheets/sheet2.xml', filas: 102, camara: 'H', unidades: 'I', total: 'L', notas: 'M' },
+  };
+
+  function serialFecha(iso) {
+    const [a, m, d] = iso.split('-').map(Number);
+    return (Date.UTC(a, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000;
+  }
+
+  /** Escribe en una celda existente conservando su estilo y, si la tiene, su fórmula. */
+  function ponerCelda(xml, ref, valor) {
+    const re = new RegExp('<c r="' + ref + '"(?: [^>]*?)?(?:/>|>[\\s\\S]*?</c>)');
+    const anterior = xml.match(re);
+    if (!anterior) throw new Error('El formato de existencias cambió (falta la celda ' + ref + ')');
+    const estilo = (anterior[0].match(/ s="\d+"/) || [''])[0];
+    const formula = (anterior[0].match(/<f[^>]*\/>|<f[ >][\s\S]*?<\/f>/) || [''])[0];
+    const celda = typeof valor === 'number' ? '<c r="' + ref + '"' + estilo + '>' + formula + '<v>' + valor + '</v></c>'
+      : '<c r="' + ref + '"' + estilo + ' t="inlineStr"><is><t>' +
+        String(valor).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</t></is></c>';
+    return xml.replace(re, () => celda);
+  }
+
+  function llenar(xml, institucion, renglones, hoy) {
+    const h = HOJAS[institucion];
+    if (renglones.length > h.filas) throw new Error('Hay más lotes (' + renglones.length + ') que renglones en la hoja ' + institucion);
+    xml = ponerCelda(xml, 'E4', serialFecha(hoy));
+    renglones.forEach((r, i) => {
+      const n = PRIMERA + i, camara = Number(r.camara) || 0, unidades = Number(r.unidades) || 0;
+      [['D', r.biologico], ['E', r.lote], ['F', r.caducidad ? serialFecha(r.caducidad) : ''], [h.camara, camara], [h.unidades, unidades],
+        [h.total, camara + unidades], [h.notas, (r.notas || []).join('; ')]]
+        .forEach(([columna, valor]) => { if (valor !== '') xml = ponerCelda(xml, columna + n, valor); });
+    });
+    return xml;
+  }
+
+  return { llenar, HOJAS };
+});
+
 /* Plantillas xlsx en el navegador: abre el zip, deja leer y cambiar cada parte como texto (la misma forma que los
  * Blob de Apps Script: getName, getDataAsString, setDataFromString, getBytes) y vuelve a armarlo. Las partes que
  * no se tocan se copian tal cual (mismos bytes comprimidos); las cambiadas se comprimen de nuevo (deflate).
@@ -1906,7 +1960,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
  *   InformesSupabase.crear({ rpc(nombre, parametros), leerTexto(url) -> Promise<string>, recursos: {Plantilla…: url},
  *     geo: { localidades: url, unidades: url }, hoy() -> 'aaaa-mm-dd', responsable() -> texto, modulos? })
  *   -> { informeSisBiologicos, generarExcelSisUnidadMedica, generarExcelSis06P, dosisAplicadas, datosParaAnexos,
- *        recursosAnexo, resumenCampana, generarInformeCampana, resumen, codigoLibreria }   (todas async)
+ *        recursosAnexo, resumenCampana, generarInformeCampana, resumen, existenciasFormato, codigoLibreria }   (todas async)
  *   modulos = { Sis, Sis06p, Campana, LlenadoCampana } (por omisión, los módulos de motor/ ya cargados).
  * Las ventanas sin `nominal` no traen nombres ni contacto; solo los anexos piden la nominal (y `ver_personas`).
  * Navegador: window.InformesSupabase; Node: module.exports.
@@ -1916,9 +1970,10 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
   else raiz.InformesSupabase = fabrica();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  /* global InformesCENSIA, GeoCENSIA, ZipNavegador, SisCENSIA, Sis06pCENSIA, CampanaCENSIA, LlenadoCampanaCENSIA */
+  /* global InformesCENSIA, FormatoExistencias, GeoCENSIA, ZipNavegador, SisCENSIA, Sis06pCENSIA, CampanaCENSIA, LlenadoCampanaCENSIA */
   const enNode = typeof module === 'object' && module.exports;
   const Informes = () => (enNode ? require('./informes.js') : InformesCENSIA);
+  const Existencias = () => (enNode ? require('./formato_existencias.js') : FormatoExistencias);
   const Geo = () => (enNode ? require('./geo.js') : GeoCENSIA);
   const Zip = () => (enNode ? require('./zip_navegador.js') : ZipNavegador);
   const modulosPorOmision = () => (enNode
@@ -2007,6 +2062,20 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
     // El SQL ya calcula el resumen (con la misma regla de resumen() en informes.js): se entrega tal cual.
     const resumen = () => rpc('censia_resumen', {});
 
+    /** Formato Existencias_PVU con lo que hay hoy en los lugares que ve la cuenta. */
+    async function existenciasFormato() {
+      const datos = await rpc('censia_existencias_concentrado', {});
+      const F = Existencias(), instituciones = Object.keys(F.HOJAS);
+      const lotes = instituciones.reduce((t, i) => t + (datos[i] || []).length, 0);
+      if (!lotes) throw new Error('Todavía no hay existencias registradas: capture lo que recibió o un conteo físico');
+      const partes = await abrirPlantilla('PlantillaExistencias');
+      instituciones.forEach(i => {
+        const hoja = partes.find(p => p.getName() === F.HOJAS[i].archivo);
+        hoja.setDataFromString(F.llenar(hoja.getDataAsString(), i, datos[i] || [], hoy()));
+      });
+      return { nombre: 'Existencias_PVU_' + hoy().replace(/-/g, '') + '.xlsx', base64: base64DeBytes(await Zip().armar(partes)), lotes };
+    }
+
     async function recursosAnexo(anexo) {
       if (!FONDOS[anexo]) throw new Error('Anexo no válido: ' + anexo);
       const [fondo, mapa, letra] = await Promise.all([recurso(FONDOS[anexo]), recurso('MapaAnexos'), recurso('LetraAnexos')]);
@@ -2021,7 +2090,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
     }
 
     return { informeSisBiologicos, generarExcelSisUnidadMedica, generarExcelSis06P, dosisAplicadas, datosParaAnexos,
-      recursosAnexo, resumenCampana, generarInformeCampana, resumen, codigoLibreria };
+      recursosAnexo, resumenCampana, generarInformeCampana, resumen, existenciasFormato, codigoLibreria };
   }
 
   return { crear };
@@ -2548,7 +2617,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
         estado = 'BORRADOR';
         valores = Object.assign(T.prellenar({
           persona: d.persona, dosis: lista(d.dosis), reporte: d.reporte, unidad: unidadEstudio(d.unidad, d.clues || (d.reporte || {}).clues),
-          hoy: hoy(), conMismoLote: d.conMismoLote,
+          hoy: hoy(), conMismoLote: d.conMismoLote, aperturaFrasco: d.aperturaFrasco, conMismoFrasco: d.conMismoFrasco,
         }), datosVacunador(d.vacunador));
       }
       return { id, folio: d.folio, estado, valores, faltantes: T.faltantes(valores) };
@@ -3001,7 +3070,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
 });
 
 </script>
-<script>window.SUPABASE_CENSIA = {"url":"https://oebcuxlgzdlwjfoxnliw.supabase.co","anon":"sb_publishable_AVfX6Qt05oapOIHmmv_wnA_7INumC-g","nexo":"https://nexo-sanitario.pages.dev/","localidades":"assets/catalogos/localidades.json?v=fbf4ba7823c9","cp":"assets/catalogos/cp.json?v=0840bdd31deb","calles":"assets/catalogos/calles.json?v=0a9b6f56a220","unidadesGeo":"assets/catalogos/unidades_geo.json?v=9c2ba05dda1f","nutricion":"assets/catalogos/nutricion.js?v=ba2a866e21f2"};</script>
+<script>window.SUPABASE_CENSIA = {"url":"https://oebcuxlgzdlwjfoxnliw.supabase.co","anon":"sb_publishable_AVfX6Qt05oapOIHmmv_wnA_7INumC-g","nexo":"https://nexo-sanitario.pages.dev/","localidades":"assets/catalogos/localidades.json?v=fbf4ba7823c9","cp":"assets/catalogos/cp.json?v=0840bdd31deb","calles":"assets/catalogos/calles.json?v=0a9b6f56a220","unidadesGeo":"assets/catalogos/unidades_geo.json?v=9c2ba05dda1f","nutricion":"assets/catalogos/nutricion.js?v=e070a5c93e31"};</script>
 <script>window.API_CENSIA = "https://script.google.com/macros/s/AKfycbxYr4pUuz1Modhvhk4s8EvthEkN7upYnMMhzeQlfGkABLzWkx52XVit_bYkwYx4kipK/exec";</script>
 <meta charset="UTF-8">
 <meta name="referrer" content="no-referrer">
@@ -3210,6 +3279,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
             <div class="campo dx-aplicada">Sede o jornada (si corresponde) <input id="dxLugar" placeholder="Sede de aplicación"></div>
             <div class="campo dx-aplicada dx-somato" hidden>Peso (kg) <input id="dxPeso" type="number" inputmode="decimal" step="0.01" min="0.5" max="150" placeholder="Opcional"></div>
             <div class="campo dx-aplicada dx-somato" hidden>Talla (cm) <input id="dxTalla" type="number" inputmode="decimal" step="0.1" min="40" max="210" placeholder="Opcional"><small class="hint">Menores de 2 años: longitud acostado. Con peso y talla se valora su estado nutricional (OMS).</small></div>
+            <p class="campo ancho dx-aplicada dx-somato hint" id="dxImc" role="status" aria-live="polite" hidden></p>
             <div class="campo ancho" id="dxMotivoCampo" hidden>Motivo de la corrección <input id="dxMotivo" maxlength="200" autocomplete="off" placeholder="P. ej. lote mal escrito, fecha equivocada, otra persona aplicó"></div>
             <div class="campo dx-aplicada" id="dxGrupoSisCampo" hidden>Grupo para el informe SIS <select id="dxGrupoSis"></select></div>
           </div>
@@ -3532,6 +3602,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         <legend>Existencia actual</legend>
         <p class="hint" id="exsArranque"></p>
         <div class="tabla-wrap"><table id="exsTabla"><thead><tr><th>Biológico</th><th>Lote</th><th>Caducidad</th><th>Cerrados</th><th>Abierto</th><th>Dosis</th><th>Aviso</th></tr></thead><tbody></tbody></table></div>
+        <p><button type="button" class="btn sec" id="exsFormato" hidden>Descargar Formato Existencias PVU (Excel)</button></p>
       </fieldset>
       <fieldset id="exsRecibir">
         <legend>Recibí</legend>
@@ -4526,8 +4597,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     return entidad === 'EXTRANJERO' ? { 15: entidad } : { 15: entidad, 26: 'MEXICO', 27: 'MEXICO' };
   }
 
-  /** Valores iniciales {columna: texto}. fuentes = { persona, dosis[], reporte, unidad{nombre,clues,estado,jurisdiccion,municipio,institucion}, conMismoLote, hoy } */
-  function prellenar({ persona: p, dosis, reporte: r, unidad: u, conMismoLote, hoy }) {
+  /** Valores iniciales {columna: texto}. fuentes = { persona, dosis[], reporte, unidad{nombre,clues,estado,jurisdiccion,municipio,institucion}, conMismoLote,
+   *  aperturaFrasco, conMismoFrasco (del frasco multidosis del que salió la dosis; vacíos si no hay), hoy } */
+  function prellenar({ persona: p, dosis, reporte: r, unidad: u, conMismoLote, aperturaFrasco, conMismoFrasco, hoy }) {
     const v = {};
     const fijar = (c, x) => { if (x !== undefined && x !== null && x !== '') v[c] = String(x); };
     const inicio = esISO(r.fechaInicio) ? r.fechaInicio : '';
@@ -4568,7 +4640,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       if (nombre === 'BCG') fijar(VAC_COLS.sitio + i, 'BRAZO DERECHO');
       if (nombre === 'ROTAVIRUS') fijar(VAC_COLS.sitio + i, 'BOCA');
     });
+    fijar(136, aperturaFrasco);
     fijar(137, conMismoLote);
+    fijar(138, conMismoFrasco);
 
     fijar(148, String(r.fechaReporte || '').slice(0, 10));
     fijar(151, inicio);
@@ -7448,7 +7522,7 @@ function pintarExpediente() {
   $('#expHistorial').innerHTML = EXP.vacunas.length
     ? `<ul class="hist">${EXP.vacunas.slice().reverse().map(v => `<li><div><b>${esc(v.vacuna)} (${esc(v.dosis)})</b>
         <span>${v.fecha ? fechaMx(v.fecha) : 'Fecha desconocida'} · Lote ${esc(v.lote || 'No consta')}${v.caducidad ? ' · Cad. ' + esc(v.caducidad) : ''}${v.producto ? ' · ' + esc(v.producto) : ''}</span>
-        ${v.pesoKg ? `<span class="hint">${esc(v.pesoKg)} kg · ${esc(v.tallaCm)} cm${v.estadoNutricional ? ' · ' + esc(v.estadoNutricional) : ''}</span>` : ''}
+        ${v.pesoKg ? `<span class="hint">${esc(v.pesoKg)} kg · ${esc(v.tallaCm)} cm${Number(v.tallaCm) ? ' · IMC ' + (Number(v.pesoKg) / Math.pow(Number(v.tallaCm) / 100, 2)).toFixed(1) : ''}${v.estadoNutricional ? ' · ' + esc(v.estadoNutricional) : ''}</span>` : ''}
         <span class="hint">${v.origen === 'PREVIA' ? 'Lugar de aplicación: ' + esc(v.lugarAplicacion || v.cluesAplicacion || 'desconocido') : esc(v.unidad || v.clues || '')}${v.vacunador ? ' · Aplicó ' + esc(v.vacunador) : ''}</span></div>
         <span class="etq ${v.origen === 'PREVIA' ? 'FUERA' : 'PROXIMA'}">${v.origen === 'PREVIA' ? (v.estadoRevision === 'PENDIENTE' || v.fuente === 'REFERIDA' ? esc(v.fuente) + ' · por revisar' : 'Documentada · ' + esc(v.fuente)) : 'Aplicada con plataforma'}</span>
         ${captura && v.origen === 'PREVIA' ? `<button class="btn sec" type="button" data-revisar="${esc(v.id)}">Revisar antecedente</button>` : ''}
@@ -7686,6 +7760,7 @@ async function abrirFormDosis(modo, vacuna, dosis) {
   caja.querySelectorAll('.dx-somato').forEach(x => { x.hidden = modo === 'PREVIA' || !(Number(EXP.paciente.edad) < 20); });
   $('#dxPeso').value = '';
   $('#dxTalla').value = '';
+  pintarImc();
   const anexo = anexoDeEdad(EXP.paciente.edad);
   const catalogo = CAT.vacunas.filter(v => modo === 'PREVIA' || !anexo || v.anexos.includes(anexo));
   // Lineamientos 2026: sexo, edad, embarazo y semana de gestación deciden qué vacunas se ofrecen (EsquemaCENSIA.permitida).
@@ -7778,6 +7853,32 @@ function cargarNutricion() {
   }
   return NUTRICION_CARGA;
 }
+
+/** IMC y valoración OMS mientras se escriben peso y talla, para corregir un dato mal tecleado antes de guardar. */
+let secuenciaImc = 0;
+async function pintarImc() {
+  const turno = ++secuenciaImc, caja = $('#dxImc'), peso = $('#dxPeso').value, talla = $('#dxTalla').value;
+  let texto = '', aviso = false;
+  if (peso && talla && EXP) {
+    try {
+      await cargarNutricion();
+      if (turno !== secuenciaImc) return;
+      if (window.NutricionCENSIA) {
+        const p = EXP.paciente;
+        const r = NutricionCENSIA.valorar({ sexo: p.sexo, nacimiento: p.fechaNacimiento, fecha: $('#dxFecha').value || hoyLocalISO(), pesoKg: peso, tallaCm: talla });
+        const imc = (Number(peso) / Math.pow(Number(talla) / 100, 2)).toFixed(1);
+        aviso = !!r.dudoso;
+        texto = 'IMC ' + imc + ' · ' + (r.dudoso ? 'valor poco probable: revise el peso y la talla' : !r.aplica ? r.motivo
+          : (r.indicador === 'IMC' ? 'IMC para la edad' : 'peso para la talla') + ': ' + r.clasificacion.toLowerCase() +
+            (r.clasificacion === 'NORMAL' ? '' : '. Referir a control nutricional'));
+      }
+    } catch (e) { if (turno !== secuenciaImc) return; texto = e.message; aviso = true; }
+  }
+  caja.textContent = texto;
+  caja.classList.toggle('txt-err', aviso);
+  caja.hidden = !texto;
+}
+['#dxPeso', '#dxTalla', '#dxFecha'].forEach(id => $(id).addEventListener('input', pintarImc));
 
 /** Dosis aplicada. Con Supabase las reglas clínicas (motor/validar_captura.js) se revisan aquí antes de mandar:
  *  la base solo revisa lo estructural. Sin cuenta se guarda lo que la base regresa de sus vacunas. */
@@ -10471,12 +10572,23 @@ async function cargarExistenciasFrasco(lugar) {
   } catch (e) { if (!e.sesion) msgExs(e.message, true); }
 }
 function pintarTablaExs() {
+  $('#exsFormato').hidden = !(SESION && (SESION.capacidades || []).includes('generar_formatos'));
   const filas = ExistenciasVista.filas(EXS, hoyLocalISO());
   $('#exsTabla tbody').innerHTML = filas.length
     ? filas.map(f => `<tr><td>${esc(f.biologico)}</td><td>${esc(f.lote)}</td><td>${esc(fechaMx(f.caducidad))}</td><td>${esc(f.cerradosTexto)}</td>` +
         `<td>${esc(f.abiertoTexto)}</td><td>${esc(String(f.dosis))}</td><td>${esc(f.aviso)}</td></tr>`).join('')
     : '<tr><td colspan="7">Sin lotes registrados en este lugar.</td></tr>';
 }
+
+$('#exsFormato').addEventListener('click', async () => {
+  const btn = $('#exsFormato');
+  btn.disabled = true;
+  try {
+    const r = await llamar('existenciasFormato');
+    descargarArchivo(Uint8Array.from(atob(r.base64), c => c.charCodeAt(0)), r.nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    msgExs(`Formato listo: ${r.lotes} lote(s) de los lugares que usted ve. Se imprime horizontal en hoja carta.`);
+  } catch (e) { if (!e.sesion) msgExs(e.message, true); } finally { btn.disabled = false; }
+});
 
 function prepararRecepcion() {
   $('#exsBios').innerHTML = [...new Set((CAT.biologicos || []).map(b => b.biologico))].sort()

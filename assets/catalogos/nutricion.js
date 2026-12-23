@@ -57,7 +57,8 @@ var TABLAS_OMS = {"fuente":"OMS: patrones de crecimiento 2006 (peso para la long
 
   /**
    * d = { sexo: 'H'|'M', nacimiento, fecha, pesoKg, tallaCm }
-   * -> { aplica: false, motivo? } | { aplica: true, indicador: 'P/T'|'IMC', z, clasificacion, percentil }
+   * -> { aplica: false, motivo? } | { aplica: true, indicador: 'P/T'|'IMC', imc, z, clasificacion, percentil, dudoso }
+   *    dudoso: más allá de ±5 DE (criterio OMS de valor poco probable): casi siempre es un peso o talla mal escrito.
    */
   function valorar(d) {
     const edad = meses(d.nacimiento, d.fecha);
@@ -68,6 +69,7 @@ var TABLAS_OMS = {"fuente":"OMS: patrones de crecimiento 2006 (peso para la long
     if (!(talla >= TALLA[0] && talla <= TALLA[1])) throw new Error('Talla fuera de rango: escriba de ' + TALLA[0] + ' a ' + TALLA[1] + ' cm');
     const sexo = d.sexo === 'M' ? 'M' : d.sexo === 'H' ? 'H' : '';
     if (!sexo) return { aplica: false, motivo: 'Falta el sexo' };
+    const imc = peso / Math.pow(talla / 100, 2);
     let indicador, lms, y;
     if (edad < 60) {
       indicador = 'P/T';
@@ -79,11 +81,11 @@ var TABLAS_OMS = {"fuente":"OMS: patrones de crecimiento 2006 (peso para la long
       // La referencia OMS 2007 va de 61 a 228 meses; los extremos (60 y 229-239) usan el renglón más cercano.
       const t = TABLAS.imc[sexo];
       lms = t.lms[Math.min(Math.max(edad - t.desde, 0), t.lms.length - 1)];
-      y = peso / Math.pow(talla / 100, 2);
+      y = imc;
     }
     const z = Math.round(puntuacionZ(y, lms) * 100) / 100;
     return {
-      aplica: true, indicador, z,
+      aplica: true, indicador, imc: Math.round(imc * 10) / 10, z, dudoso: Math.abs(z) > 5,
       clasificacion: indicador === 'P/T' ? clasificarPT(z) : clasificarIMC(z),
       percentil: Math.round(normal(z) * 1000) / 10
     };
