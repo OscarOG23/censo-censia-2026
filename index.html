@@ -4701,7 +4701,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       <div class="grid">
         <div class="campo">Jurisdicción <input id="impJur" autocomplete="off" placeholder="Escriba para filtrar"></div>
         <div class="campo">Municipio de la unidad <input id="impMun" autocomplete="off" placeholder="Escriba para filtrar"></div>
-        <div class="campo">CLUES o nombre de unidad <input id="impClues" autocomplete="off" placeholder="Escriba para filtrar"></div>
+        <div class="campo">CLUES o nombre de unidad <input id="impClues" autocomplete="off" placeholder="Escriba la CLUES o el nombre de la unidad"><small class="hint" id="impUnidadNombre"></small></div>
         <div class="campo">Anexo
           <select id="impAnexo">
             <option value="1-A">1-A (0 a 9 años)</option>
@@ -9544,8 +9544,21 @@ CB.clues.input.addEventListener('input', () => {
 });
 const CBI = {}; // combos de la pestaña Imprimir
 for (const id of ['impJur', 'impMun', 'impClues']) {
-  CBI[id] = Combo($('#' + id), () => actualizarImp());
+  CBI[id] = Combo($('#' + id), () => {
+    if (id === 'impClues' && CBI.impClues.valor) {
+      const u = (CAT.unidades || []).find(x => x.clues === CBI.impClues.valor);
+      if (u) { CBI.impJur.fijar(u.jurisdiccion, true); CBI.impMun.fijar(u.municipio, true); }
+    }
+    actualizarImp();
+  });
 }
+CBI.impClues.input.addEventListener('input', () => {
+  if (CBI.impClues.input.readOnly) return;
+  CBI.impJur.fijar('', true);
+  CBI.impMun.fijar('', true);
+  actualizarImp();
+  CBI.impClues.repintar();
+});
 
 /* ---------- Cascadas (domicilio y unidad) ---------- */
 function actualizarTodo() {
@@ -9555,14 +9568,36 @@ function actualizarTodo() {
   actualizarImp();
 }
 
+function inicializarPeriodosImp() {
+  const hoy = hoyLocalISO(), inicioMes = hoy.slice(0, 7) + '-01';
+  for (const [desde, hasta] of [['#impDesde', '#impHasta'], ['#censoInvDesde', '#censoInvHasta'], ['#migrantesDesde', '#migrantesHasta'], ['#sis06Desde', '#sis06Hasta']]) {
+    const d = $(desde), h = $(hasta);
+    if (d && !d.value) d.value = inicioMes;
+    if (h && !h.value) h.value = hoy;
+  }
+  const sisMes = $('#sisMes');
+  if (sisMes && !sisMes.value) sisMes.value = hoy.slice(0, 7);
+}
+
 function actualizarImp() {
   const U = CAT.unidades;
   if (!U) return;
-  const j = CBI.impJur.valor, m = CBI.impMun.valor;
-  CBI.impJur.opts(uniq(U, 'jurisdiccion'));
-  CBI.impMun.opts(uniq(U.filter(r => r.jurisdiccion === j), 'municipio'));
-  CBI.impClues.opts(U.filter(r => r.jurisdiccion === j && r.municipio === m)
-    .map(r => ({ v: r.clues, b: r.unidad })));
+  CBI.impJur.opts(uniq(U, 'jurisdiccion'), false);
+  const j = CBI.impJur.valor;
+  CBI.impMun.opts(uniq(U.filter(r => !j || r.jurisdiccion === j), 'municipio'), false);
+  const m = CBI.impMun.valor;
+  CBI.impClues.opts(U.filter(r => (!j || r.jurisdiccion === j) && (!m || r.municipio === m))
+    .map(r => ({ v: r.clues, k: r.unidad, b: r.unidad + ' · ' + r.municipio + ' · ' + r.jurisdiccion })), false);
+  const sel = U.find(r => r.clues === CBI.impClues.valor);
+  if (sel) {
+    if (CBI.impJur.valor !== sel.jurisdiccion) CBI.impJur.fijar(sel.jurisdiccion, true);
+    if (CBI.impMun.valor !== sel.municipio) CBI.impMun.fijar(sel.municipio, true);
+  } else if (m && !j) {
+    const jurs = uniq(U.filter(r => r.municipio === m), 'jurisdiccion');
+    if (jurs.length === 1) CBI.impJur.fijar(jurs[0].v, true);
+  }
+  const nom = $('#impUnidadNombre');
+  if (nom) nom.textContent = sel ? sel.unidad : '';
   actualizarCasasInforme();
 }
 
@@ -11165,6 +11200,7 @@ function activarTab(nombre) {
   if (nombre === 'animales') abrirAnimales();
   if (nombre === 'existencias') abrirExistencias();
   if (nombre === 'imprimir') {  // se adelantan las librerías del PDF mientras se eligen los filtros
+    inicializarPeriodosImp();
     cargarLibreria('pdflib').catch(() => {});
     cargarLibreria('fontkit').catch(() => {});
   }
@@ -12209,6 +12245,7 @@ function pintarCatalogos() {
   $('#selEstatus').innerHTML = CAT.estatus.map(s => `<option>${s}</option>`).join('');
   if (elegido) $('#selEstatus').value = elegido;
   if (!$('#fechaAplicacion').value) $('#fechaAplicacion').value = hoyLocalISO();
+  inicializarPeriodosImp();
   const guardada = unidadLocal();
   if (!CB.clues.valor && guardada && CAT.unidades.some(r => r.clues === guardada)) CB.clues.fijar(guardada, true);
   actualizarTodo();
