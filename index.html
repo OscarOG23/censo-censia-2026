@@ -1862,6 +1862,73 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
   return { llenar, HOJAS };
 });
 
+/* Estado nutricional de los menores de 20 años vacunados en la unidad durante el mes, con los grupos y claves de la
+ * Máscara de Unidad Médica SIS 2026, hoja TARJETAS: 067 Peso para la Talla y 069 Índice de masa corporal (para 10 a 19
+ * años, «Primera consulta en el año»). Solo conteos. Las claves del SIS son de control nutricional: la pantalla lo avisa.
+ *   EstadoNutricional.informe({ pacientes, aplicaciones, clues, mes: 'aaaa-mm' }) ->
+ *     { filas: [{clave, indicador, grupo, clasificacion, total}], vacunados, valorados, sinMedir, sinValorar, sinRenglon }
+ * Cada persona cuenta una vez, con su última medición del mes. sinRenglon: 10 a 19 años con valoración normal (la
+ * máscara no la pide). Navegador: window.EstadoNutricional; Node: module.exports.
+ */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica();
+  else raiz.EstadoNutricional = fabrica();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const PT = ['OBESIDAD', 'SOBREPESO', 'NORMAL', 'DESNUTRICION LEVE', 'DESNUTRICION MODERADA', 'DESNUTRICION GRAVE'];
+  const ADOLESCENTE = ['OBESIDAD', 'SOBREPESO', 'BAJO PESO'];
+  // [meses desde, meses hasta (sin incluir), sexo ('' = ambos), grupo, clasificaciones, claves]
+  const GRUPOS = [
+    [0, 6, '', 'Menores de 6 meses', PT, ['NPT47', 'NPT48', 'NPT36', 'NPT37', 'NPT38', 'NPT39']],
+    [6, 12, '', '6 a 11 meses', PT, ['NPT49', 'NPT50', 'NPT41', 'NPT42', 'NPT43', 'NPT44']],
+    [12, 24, '', '12 a 23 meses', PT, ['NPT51', 'NPT52', 'NPT29', 'NPT30', 'NPT31', 'NPT32']],
+    [24, 60, '', '2 a 4 años', PT, ['NPT53', 'NPT54', 'NPT15', 'NPT16', 'NPT17', 'NPT18']],
+    [60, 120, '', '5 a 9 años', ['OBESIDAD', 'SOBREPESO', 'NORMAL', 'BAJO PESO'], ['IMC06', 'IMC07', 'IMC02', 'IMC03']],
+    [120, 180, 'M', '10 a 14 años, mujeres', ADOLESCENTE, ['IMC20', 'IMC21', 'IMC22']],
+    [120, 180, 'H', '10 a 14 años, hombres', ADOLESCENTE, ['IMC23', 'IMC24', 'IMC25']],
+    [180, 240, 'M', '15 a 19 años, mujeres', ADOLESCENTE, ['IMC26', 'IMC27', 'IMC28']],
+    [180, 240, 'H', '15 a 19 años, hombres', ADOLESCENTE, ['IMC29', 'IMC30', 'IMC31']],
+  ];
+
+  function meses(nacimiento, fecha) {
+    const [a1, m1, d1] = String(nacimiento).split('-').map(Number), [a2, m2, d2] = String(fecha).split('-').map(Number);
+    return (a2 - a1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0);
+  }
+
+  function informe({ pacientes, aplicaciones, clues, mes }) {
+    if (!clues) throw new Error('Seleccione la unidad (CLUES)');
+    if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) throw new Error('Indique el mes del informe');
+    const personas = {}, ultima = {};
+    pacientes.forEach(p => { if (p.estatus !== 'BAJA') personas[p.folio] = p; });
+    aplicaciones.forEach(a => {
+      const p = personas[a.folio];
+      if (!p || a.origen !== 'APLICADA' || a.clues !== clues || String(a.fecha).slice(0, 7) !== mes) return;
+      const edad = meses(p.fechaNacimiento, a.fecha);
+      if (!(edad >= 0 && edad < 240)) return;
+      const medida = a.estadoNutricional ? String(a.fechaSomatometria || a.fecha) : '';
+      if (!(a.folio in ultima) || medida > ultima[a.folio].medida) ultima[a.folio] = { medida, estado: a.estadoNutricional || '', p };
+    });
+    const filas = [];
+    GRUPOS.forEach(([, , , grupo, clases, claves]) => clases.forEach((c, i) =>
+      filas.push({ clave: claves[i], indicador: clases === PT ? 'Peso para la talla' : 'IMC', grupo, clasificacion: c, total: 0 })));
+    const r = { filas, vacunados: 0, valorados: 0, sinMedir: 0, sinValorar: 0, sinRenglon: 0 };
+    Object.values(ultima).forEach(({ medida, estado, p }) => {
+      r.vacunados++;
+      if (!medida) { r.sinMedir++; return; }
+      const clase = (/^(?:P\/T|IMC) (.+?) \(Z/.exec(estado) || [])[1];
+      if (!clase) { r.sinValorar++; return; }
+      r.valorados++;
+      const edad = meses(p.fechaNacimiento, medida);
+      const g = GRUPOS.find(([desde, hasta, sexo]) => edad >= desde && edad < hasta && (!sexo || sexo === p.sexo));
+      const clave = g && g[5][g[4].indexOf(clase)];
+      if (clave) filas.find(f => f.clave === clave).total++; else r.sinRenglon++;
+    });
+    return r;
+  }
+
+  return { informe };
+});
+
 /* Plantillas xlsx en el navegador: abre el zip, deja leer y cambiar cada parte como texto (la misma forma que los
  * Blob de Apps Script: getName, getDataAsString, setDataFromString, getBytes) y vuelve a armarlo. Las partes que
  * no se tocan se copian tal cual (mismos bytes comprimidos); las cambiadas se comprimen de nuevo (deflate).
@@ -1960,7 +2027,8 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
  *   InformesSupabase.crear({ rpc(nombre, parametros), leerTexto(url) -> Promise<string>, recursos: {Plantilla…: url},
  *     geo: { localidades: url, unidades: url }, hoy() -> 'aaaa-mm-dd', responsable() -> texto, modulos? })
  *   -> { informeSisBiologicos, generarExcelSisUnidadMedica, generarExcelSis06P, dosisAplicadas, datosParaAnexos,
- *        recursosAnexo, resumenCampana, generarInformeCampana, resumen, existenciasFormato, codigoLibreria }   (todas async)
+ *        recursosAnexo, resumenCampana, generarInformeCampana, resumen, existenciasFormato,
+ *        informeEstadoNutricional, codigoLibreria }   (todas async)
  *   modulos = { Sis, Sis06p, Campana, LlenadoCampana } (por omisión, los módulos de motor/ ya cargados).
  * Las ventanas sin `nominal` no traen nombres ni contacto; solo los anexos piden la nominal (y `ver_personas`).
  * Navegador: window.InformesSupabase; Node: module.exports.
@@ -1970,10 +2038,11 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
   else raiz.InformesSupabase = fabrica();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  /* global InformesCENSIA, FormatoExistencias, GeoCENSIA, ZipNavegador, SisCENSIA, Sis06pCENSIA, CampanaCENSIA, LlenadoCampanaCENSIA */
+  /* global InformesCENSIA, FormatoExistencias, EstadoNutricional, GeoCENSIA, ZipNavegador, SisCENSIA, Sis06pCENSIA, CampanaCENSIA, LlenadoCampanaCENSIA */
   const enNode = typeof module === 'object' && module.exports;
   const Informes = () => (enNode ? require('./informes.js') : InformesCENSIA);
   const Existencias = () => (enNode ? require('./formato_existencias.js') : FormatoExistencias);
+  const Nutricional = () => (enNode ? require('./estado_nutricional.js') : EstadoNutricional);
   const Geo = () => (enNode ? require('./geo.js') : GeoCENSIA);
   const Zip = () => (enNode ? require('./zip_navegador.js') : ZipNavegador);
   const modulosPorOmision = () => (enNode
@@ -2062,6 +2131,13 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
     // El SQL ya calcula el resumen (con la misma regla de resumen() en informes.js): se entrega tal cual.
     const resumen = () => rpc('censia_resumen', {});
 
+    /** Estado nutricional de los menores de 20 años vacunados en el mes, con las claves de la máscara SIS. f = { clues, mes } */
+    async function informeEstadoNutricional(f) {
+      if (!f || !f.clues) throw new Error(SIN_CLUES);
+      const datos = await rpc('censia_informe_datos', { p_clues: f.clues, p_nominal: false });
+      return Nutricional().informe({ pacientes: datos.pacientes || [], aplicaciones: datos.aplicaciones || [], clues: f.clues, mes: f.mes });
+    }
+
     /** Formato Existencias_PVU con lo que hay hoy en los lugares que ve la cuenta. */
     async function existenciasFormato() {
       const datos = await rpc('censia_existencias_concentrado', {});
@@ -2090,7 +2166,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
     }
 
     return { informeSisBiologicos, generarExcelSisUnidadMedica, generarExcelSis06P, dosisAplicadas, datosParaAnexos,
-      recursosAnexo, resumenCampana, generarInformeCampana, resumen, existenciasFormato, codigoLibreria };
+      recursosAnexo, resumenCampana, generarInformeCampana, resumen, existenciasFormato, informeEstadoNutricional, codigoLibreria };
   }
 
   return { crear };
@@ -3785,6 +3861,11 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         con indígenas, afromexicanos y migrantes, y genera el CSV para revisión y carga. Las dosis que no encajan en el formato se listan para corregirlas antes de entregar.</p>
       <button class="btn sec" type="button" id="btnSis" onclick="informeSis()">Informe SIS de biológicos</button>
       <div id="sisResultado" hidden></div>
+      <div id="nutBloque" hidden>
+        <p class="hint">Estado nutricional de los menores de 20 años vacunados en la unidad durante ese mes, con los grupos y claves de la máscara SIS (hoja TARJETAS: Peso para la Talla e Índice de masa corporal).</p>
+        <button class="btn sec" type="button" id="btnNutricional">Estado nutricional de vacunados</button>
+        <div id="nutResultado" hidden></div>
+      </div>
       <hr>
       <p class="hint">Censo mensual de Cartillas Nacionales de Salud: usa la unidad y el mes del informe SIS de arriba y genera el Excel con las entregas vigentes de ese mes.</p>
       <button class="btn sec" type="button" id="btnCensoCart">Censo de cartillas (Excel)</button>
@@ -9436,6 +9517,31 @@ $('#btnSis06p').addEventListener('click', async () => {
 });
 
 /** Dosis aplicadas en la unidad en el periodo (sin previas), por vacuna y dosis. */
+/** Estado nutricional de quien se vacunó en el mes: conteos por renglón de la máscara SIS. */
+async function informeNutricional() {
+  const clues = CBI.impClues.valor, mes = $('#sisMes').value, btn = $('#btnNutricional'), caja = $('#nutResultado');
+  if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
+  if (!mes) return msgImp('Indique el mes del informe SIS', true);
+  btn.disabled = true;
+  msgImp('Contando…');
+  try {
+    const r = await llamar('informeEstadoNutricional', { clues, mes });
+    const con = r.filas.filter(f => f.total);
+    caja.hidden = false;
+    caja.innerHTML = `<p class="hint"><b>${r.valorados}</b> de ${r.vacunados} menores de 20 años vacunados en ${esc(mes)} tienen peso y talla.` +
+      (r.sinMedir ? ` A <b>${r.sinMedir}</b> no se le${r.sinMedir === 1 ? '' : 's'} capturó.` : '') +
+      (r.sinValorar ? ` ${r.sinValorar} por corregir (falta el sexo o la talla sale de la tabla).` : '') +
+      (r.sinRenglon ? ` ${r.sinRenglon} de 10 a 19 años con valoración normal: la máscara no tiene renglón para ellos.` : '') + `</p>` +
+      `<div class="tabla-wrap"><table><thead><tr><th>Indicador</th><th>Grupo</th><th>Valoración</th><th>Clave</th><th>Total</th></tr></thead><tbody>` +
+      (con.length ? con.map(f => `<tr><td>${esc(f.indicador)}</td><td>${esc(f.grupo)}</td><td>${esc(f.clasificacion.toLowerCase().replace('desnutricion', 'desnutrición'))}</td><td>${esc(f.clave)}</td><td><b>${f.total}</b></td></tr>`).join('')
+        : '<tr><td colspan="5">Sin mediciones en el mes.</td></tr>') + `</tbody></table></div>` +
+      `<p class="hint">Cada persona cuenta una vez, con su última medición. En el SIS estas claves son de control nutricional: páselas a la máscara solo si su unidad cuenta ahí la valoración hecha al vacunar.</p>`;
+    msgImp('');
+  } catch (e) { if (!e.sesion) msgImp(e.message, true); } finally { btn.disabled = false; }
+}
+$('#btnNutricional').addEventListener('click', informeNutricional);
+$('#nutBloque').hidden = !window.InformesSupabase;  // se arma con las ventanas de Supabase
+
 async function contarDosisAplicadas() {
   const clues = CBI.impClues.valor;
   if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
