@@ -55,6 +55,7 @@
       if (Number(l.sinExistencia) > 0) avisos.push(plural(Number(l.sinExistencia), 'dosis aplicada', 'dosis aplicadas') + ' sin existencia registrada');
       if (esISO(l.caducidad) && l.caducidad < dia) avisos.push('Lote caducado: inactívelo');
       else if (l.estadoLote && l.estadoLote !== 'vigente') avisos.push('Lote ' + l.estadoLote + ': inactívelo');
+      if (Number(l.bloqueados) > 0) avisos.push(plural(Number(l.bloqueados), 'frasco bloqueado', 'frascos bloqueados') + ' por accidente de red de frío');
       const cerrados = Number(l.cerrados) || 0;
       return { biologico: l.biologico, lote: l.lote, caducidad: l.caducidad,
         cerradosTexto: cerrados ? plural(cerrados, 'cerrado', 'cerrados') : 'Sin cerrados',
@@ -114,11 +115,123 @@
   return { filas, presentaciones, revisarRecepcion, revisarConteo, gruposPendientes, lotesParaCaptura, reglaDe };
 });
 
-/* Acta administrativa circunstanciada para la inactivación y desecho de frascos de vacunas (Anexo J, MV 2026).
+/* Baja de frascos por merma y accidente de red de frío en la pantalla (Supabase): lo que se ofrece, lo que falta para el acta
+ * y las revisiones antes de guardar. La respuesta es la de jst_api.censia_bajas (JST-AI-WORKSPACE).
+ *   CAUSAS                                -> [[clave, nombre]]
+ *   filas(bajas)                          -> [{clave, tipo: 'abierto'|'cerrados', texto, pendiente, motivo, …}]
+ *   avisoVigente(fila, causa)             -> '' | texto (no impide)
+ *   faltantes(bajas, elegidas)            -> lotes elegidos a los que les falta laboratorio, caducidad o fecha de la entidad
+ *   datosBaja({elegidas, lotes, agregados, cargo, testigos}) -> {errores, datos} para censia_inactivacion_confirmar
+ *   datosArf(d, elegidas, lotes, hoy)     -> {errores, datos} para censia_arf_registrar
+ *   datosDecision(renglones, dictamen)    -> {errores, datos} para censia_arf_decidir
+ * Una fila elegida lleva además lo capturado: causa, causaTexto, sobrante, motivoSobrante (abierto) o frascosBaja (cerrados).
+ * Navegador: window.BajasVista; Node: module.exports.
+ */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica();
+  else raiz.BajasVista = fabrica();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const CAUSAS = [['NO_CONSUMIDO', 'No se alcanzó a consumir'], ['ROTO', 'Frasco roto'], ['CONTAMINADO', 'Contaminado o mal reconstituido'],
+    ['CADUCIDAD', 'Caducidad'], ['OTRO', 'Otra (escribirla)']];
+  const mx = iso => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
+  const limpio = v => String(v === undefined || v === null ? '' : v).trim();
+  const llave = r => r.biologico + '|' + r.lote;
+
+  function filas(b) {
+    const abiertos = (b.frascos || []).map(f => {
+      const medida = f.unidad === 'ml' ? 'mL' : 'dosis';
+      return Object.assign({}, f, { tipo: 'abierto', liquida: f.tipo === 'liquida', clave: 'a' + f.id, restante: Number(f.restante),
+        texto: `${f.biologico} · lote ${f.lote} · abierto el ${mx(f.apertura)} · ${f.aplicadas} aplicada(s), quedan ${Number(f.restante)} ${medida}` });
+    });
+    const cerrados = (b.cerrados || []).map(c => Object.assign({}, c, { tipo: 'cerrados', clave: 'c' + llave(c),
+      texto: `${c.biologico} · lote ${c.lote} · ${c.frascos} frasco(s) cerrado(s)` }));
+    return abiertos.concat(cerrados);
+  }
+
+  function avisoVigente(f, causa) {
+    return f.tipo === 'abierto' && f.liquida && !f.pendiente && causa === 'NO_CONSUMIDO' && f.restante > 0
+      ? 'Este frasco todavía se puede usar hasta el ' + mx(f.vence) + '.' : '';
+  }
+
+  function faltantes(b, elegidas) {
+    const usados = new Set(elegidas.map(llave));
+    return (b.lotes || []).filter(l => usados.has(llave(l)) && (!l.laboratorio || !l.caducidad || !l.fechaEntidad));
+  }
+
+  /** Laboratorio y caducidad son obligatorios en el acta; la fecha de la entidad puede quedar en blanco. */
+  const revisarLotes = lotes => lotes.reduce((e, l) => e.concat(
+    limpio(l.laboratorio) ? [] : ['Escriba el laboratorio del lote ' + l.lote], limpio(l.caducidad) ? [] : ['Escriba la caducidad del lote ' + l.lote]), []);
+  const soloLote = l => ['biologico', 'lote', 'laboratorio', 'caducidad', 'fechaEntidad', 'precioUnitario']
+    .reduce((o, k) => (limpio(l[k]) ? Object.assign(o, { [k]: limpio(l[k]) }) : o), {});
+  const revisarCerrados = f => (/^\d+$/.test(limpio(f.frascosBaja)) && Number(f.frascosBaja) >= 1 && Number(f.frascosBaja) <= f.frascos ? []
+    : [`Lote ${f.lote}: indique de 1 a ${f.frascos} frascos cerrados`]);
+  const testigosDe = t => (t || []).map(limpio).filter(Boolean);
+
+  function datosBaja({ elegidas, lotes, agregados, cargo, testigos }) {
+    const errores = [], extra = agregados || [];
+    if (!elegidas.length && !extra.length) return { errores: ['Marque los frascos que va a dar de baja'], datos: null };
+    const causaDe = f => {
+      if (!f.causa) {
+        if (!f.pendiente) errores.push(`Lote ${f.lote}: elija la causa de la baja`);
+        return {};
+      }
+      if (f.causa === 'OTRO' && !limpio(f.causaTexto)) errores.push(`Lote ${f.lote}: escriba la causa`);
+      return f.causa === 'OTRO' ? { causa: f.causa, causaTexto: limpio(f.causaTexto) } : { causa: f.causa };
+    };
+    const frascos = elegidas.filter(f => f.tipo === 'abierto').map(f => {
+      const d = Object.assign({ id: f.id }, causaDe(f));
+      if (limpio(f.sobrante) !== '' && Number(f.sobrante) !== f.restante) {
+        if (!limpio(f.motivoSobrante)) errores.push(`Lote ${f.lote}: escriba por qué corrige las dosis perdidas`);
+        Object.assign(d, { sobrante: Number(f.sobrante), motivo: limpio(f.motivoSobrante) });
+      }
+      return d;
+    });
+    const cerrados = elegidas.filter(f => f.tipo === 'cerrados').map(f => {
+      errores.push(...revisarCerrados(f));
+      if (f.causa === 'NO_CONSUMIDO') errores.push(`Lote ${f.lote}: un frasco cerrado no puede ser «no se alcanzó a consumir»`);
+      return Object.assign({ biologico: f.biologico, lote: f.lote, frascos: Number(f.frascosBaja), motivo: f.motivo || '' }, causaDe(f));
+    });
+    errores.push(...revisarLotes(lotes));
+    if (!limpio(cargo)) errores.push('Escriba su cargo');
+    return { errores, datos: { frascos, cerrados, agregados: extra, lotes: lotes.map(soloLote), cargo: limpio(cargo), testigos: testigosDe(testigos) } };
+  }
+
+  function datosArf(d, elegidas, lotes, hoy) {
+    const errores = [];
+    if (!elegidas.length) errores.push('Marque los frascos afectados');
+    if (!d.fecha) errores.push('Indique la fecha del accidente');
+    else if (d.fecha > hoy) errores.push('La fecha del accidente no puede ser futura');
+    if (!d.hora) errores.push('Indique la hora del accidente');
+    if (!limpio(d.hechos)) errores.push('Describa los hechos que causaron el accidente');
+    if (!limpio(d.extrema && d.extrema.temperatura)) errores.push('Escriba la temperatura máxima o mínima que alcanzó la vacuna');
+    if (d.previo && !limpio(d.folioPrevio)) errores.push('Escriba el folio del accidente previo');
+    elegidas.filter(f => f.tipo === 'cerrados').forEach(f => errores.push(...revisarCerrados(f)));
+    errores.push(...revisarLotes(lotes));
+    if (!limpio(d.cargo)) errores.push('Escriba su cargo');
+    return { errores, datos: Object.assign({}, d, { testigos: testigosDe(d.testigos), lotes: lotes.map(soloLote).filter(l => Object.keys(l).length > 2),
+      frascos: elegidas.filter(f => f.tipo === 'abierto').map(f => ({ id: f.id })),
+      cerrados: elegidas.filter(f => f.tipo === 'cerrados').map(f => ({ biologico: f.biologico, lote: f.lote, frascos: Number(f.frascosBaja) })) }) };
+  }
+
+  /** renglones: [{biologico, lote, decision: ''|'USAR'|'DESECHAR'}]; los lotes sin dictamen siguen bloqueados. */
+  function datosDecision(renglones, dictamen) {
+    const dictaminados = renglones.filter(r => r.decision), folio = limpio(dictamen.folio), fecha = limpio(dictamen.fecha);
+    const errores = [dictaminados.length ? '' : 'Elija qué dice el dictamen de cada lote', folio ? '' : 'Escriba el folio del dictamen del CENSIA',
+      fecha ? '' : 'Indique la fecha del dictamen'].filter(Boolean);
+    return { errores, datos: { decisiones: dictaminados.map(r => ({ biologico: r.biologico, lote: r.lote, decision: r.decision })), dictamen: { folio, fecha } } };
+  }
+
+  return { CAUSAS, filas, avisoVigente, faltantes, datosBaja, datosArf, datosDecision };
+});
+
+/* Actas administrativas circunstanciadas (MV 2026): inactivación y desecho de frascos (Anexo J) y accidente de red de
+ * frío (Anexo I, llenarArf con motor/acta_arf.json).
  * Se compone con pdf-lib en hoja carta a partir del texto literal del anexo (motor/acta_inactivacion.json, que
  * genera herramientas/textos_acta.py): es prosa con espacios en blanco, no un formato de cajas.
  * Lo que el sistema sabe va escrito; las credenciales de elector, la hora de cierre y las firmas quedan en blanco.
  *   LlenadoActa.llenar({PDFLib, fontkit, letra, textos, acta}) -> Promise<Uint8Array>
+ *   LlenadoActa.llenarArf(…) recibe lo mismo, con los textos del Anexo I.
  *   acta: la respuesta de jst_api.censia_acta.
  * Navegador: requiere window.PDFLib y window.LlenadoCENSIA; expone window.LlenadoActa. Node: module.exports.
  */
@@ -154,7 +267,8 @@
   }
   const llenarCampos = (texto, v) => String(texto || '').replace(/\{(\w+)\}/g, (m, k) => (v[k] ? String(v[k]) : '____'));
 
-  async function llenar({ PDFLib, fontkit, letra, textos, acta }) {
+  /** Hoja carta con lo que usan las dos actas: párrafos, tablas y renglones de firma. `y` avanza hacia abajo. */
+  async function hoja({ PDFLib, fontkit, letra }) {
     const doc = await PDFLib.PDFDocument.create();
     let fuente;
     if (letra) {
@@ -164,7 +278,6 @@
       fuente = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
     }
     const negro = PDFLib.rgb(0, 0, 0);
-    const v = valores(acta);
     const medir = (s, tam) => fuente.widthOfTextAtSize(s, tam);
     let pagina, y;
 
@@ -203,69 +316,141 @@
         yy -= a.tam * 1.15;
       });
     }
-    function filaTabla(valoresFila, alto, fmax) {
+    function filaTabla(valoresFila, alto, fmax, columnas) {
       let x = MARGEN;
-      COLUMNAS.forEach((ancho, i) => {
+      columnas.forEach((ancho, i) => {
         pagina.drawRectangle({ x, y: y - alto, width: ancho, height: alto, borderColor: negro, borderWidth: 0.6 });
         celda(valoresFila[i], x, ancho, alto, fmax);
         x += ancho;
       });
       y -= alto;
     }
-    const cabecera = () => filaTabla(textos.encabezados, CABECERA, 7);
-
-    nuevaPagina();
-    escribir(textos.anexo, ANCHO - MARGEN - medir(textos.anexo, 9), 9, y - 9);
-    y -= 16;
-    parrafo(textos.titulo, 10.5, { centrado: true, espacio: 2 });
-    const numero = llenarCampos(textos.numero, v);
-    escribir(numero, ANCHO - MARGEN - medir(numero, 9), 9, y - 9);
-    y -= 18;
-    parrafo(llenarCampos(textos.apertura, v), TEXTO, { espacio: 6 });
-    parrafo(textos.hechosTitulo, 9.5, { centrado: true, espacio: 3 });
-    parrafo(llenarCampos(textos.hechos, v), TEXTO, { espacio: 6 });
-
-    asegurar(CABECERA + FILA);
-    cabecera();
-    let enHoja = 0;
-    (acta.renglones || []).forEach(r => {
-      if (y - FILA < MARGEN || enHoja === FILAS_POR_HOJA) { nuevaPagina(); cabecera(); enHoja = 0; }
-      enHoja++;
-      const nombre = r.laboratorio ? r.biologico + ' - ' + r.laboratorio : r.biologico;
-      filaTabla([fecha(r.fechaEntidad), nombre, r.lote, fecha(r.caducidad), String(r.frascos), cifra(r.equivalenciaDosis)], FILA, 7.5);
-    });
-    y -= 4;
-    parrafo(textos.notaLaboratorio, NOTA, { espacio: 1 });
-    parrafo(textos.notaVacios, NOTA, { espacio: 6 });
-    parrafo(textos.cierre, TEXTO, { espacio: 8 });
-
-    // Firmas: dos testigos lado a lado y el responsable debajo; nombres escritos, firmas a mano.
-    const f = textos.firmas;
-    asegurar(150);
-    parrafo(f.titulo, 9, { centrado: true, espacio: 2 });
-    const mitad = UTIL / 2;
     const firma = (titulo, nombre, pie, x0, ancho, yy) => {
-      const centro = s => x0 + (ancho - medir(s, 7.5)) / 2;
+      const centro = t => x0 + (ancho - medir(t, 7.5)) / 2;
       // Entre el título y la raya queda lugar para firmar; el nombre va justo sobre la raya.
-      escribir(titulo, centro(titulo), 7.5, yy);
+      if (titulo) escribir(titulo, centro(titulo), 7.5, yy);
       if (nombre) escribir(nombre, x0 + (ancho - medir(nombre, 8)) / 2, 8, yy - 33);
       pagina.drawLine({ start: { x: x0 + 20, y: yy - 37 }, end: { x: x0 + ancho - 20, y: yy - 37 }, thickness: 0.6, color: negro });
       escribir(pie, centro(pie), 7.5, yy - 46);
     };
-    firma(f.testigo1, (acta.testigos || [])[0], f.nombreFirma, MARGEN, mitad, y - 8);
-    firma(f.testigo2, (acta.testigos || [])[1], f.nombreFirma, MARGEN + mitad, mitad, y - 8);
-    y -= 60;
-    const resp = [v.responsable, v.cargo].filter(Boolean).join(' · ');
-    firma(f.responsable, resp, f.nombreCargoFirma, MARGEN, UTIL, y - 8);
-    y -= 62;
-    parrafo(llenarCampos(textos.pie, v), NOTA, { centrado: true, espacio: 0 });
-    return doc.save();
+    /** Anexo, título y número de acta. */
+    function encabezado(textos, v) {
+      escribir(textos.anexo, ANCHO - MARGEN - medir(textos.anexo, 9), 9, y - 9);
+      y -= 16;
+      parrafo(textos.titulo, 10.5, { centrado: true, espacio: 2 });
+      const numero = llenarCampos(textos.numero, v);
+      escribir(numero, ANCHO - MARGEN - medir(numero, 9), 9, y - 9);
+      y -= 18;
+    }
+    nuevaPagina();
+    return { doc, parrafo, filaTabla, firma, encabezado, asegurar, nuevaPagina, cabe: alto => y - alto >= MARGEN, y: () => y, bajar: n => { y -= n; } };
   }
 
-  return { llenar, valores };
+  async function llenar({ PDFLib, fontkit, letra, textos, acta }) {
+    const h = await hoja({ PDFLib, fontkit, letra });
+    const v = valores(acta);
+    const cabecera = () => h.filaTabla(textos.encabezados, CABECERA, 7, COLUMNAS);
+    h.encabezado(textos, v);
+    h.parrafo(llenarCampos(textos.apertura, v), TEXTO, { espacio: 6 });
+    h.parrafo(textos.hechosTitulo, 9.5, { centrado: true, espacio: 3 });
+    h.parrafo(llenarCampos(textos.hechos, v), TEXTO, { espacio: 6 });
+
+    h.asegurar(CABECERA + FILA);
+    cabecera();
+    let enHoja = 0;
+    (acta.renglones || []).forEach(r => {
+      if (!h.cabe(FILA) || enHoja === FILAS_POR_HOJA) { h.nuevaPagina(); cabecera(); enHoja = 0; }
+      enHoja++;
+      const nombre = r.laboratorio ? r.biologico + ' - ' + r.laboratorio : r.biologico;
+      h.filaTabla([fecha(r.fechaEntidad), nombre, r.lote, fecha(r.caducidad), String(r.frascos), cifra(r.equivalenciaDosis)], FILA, 7.5, COLUMNAS);
+    });
+    h.bajar(4);
+    h.parrafo(textos.notaLaboratorio, NOTA, { espacio: 1 });
+    h.parrafo(textos.notaVacios, NOTA, { espacio: 6 });
+    h.parrafo(textos.cierre, TEXTO, { espacio: 8 });
+
+    // Firmas: dos testigos lado a lado y el responsable debajo; nombres escritos, firmas a mano.
+    const f = textos.firmas;
+    h.asegurar(150);
+    h.parrafo(f.titulo, 9, { centrado: true, espacio: 2 });
+    const mitad = UTIL / 2;
+    h.firma(f.testigo1, (acta.testigos || [])[0], f.nombreFirma, MARGEN, mitad, h.y() - 8);
+    h.firma(f.testigo2, (acta.testigos || [])[1], f.nombreFirma, MARGEN + mitad, mitad, h.y() - 8);
+    h.bajar(60);
+    const resp = [v.responsable, v.cargo].filter(Boolean).join(' · ');
+    h.firma(f.responsable, resp, f.nombreCargoFirma, MARGEN, UTIL, h.y() - 8);
+    h.bajar(62);
+    h.parrafo(llenarCampos(textos.pie, v), NOTA, { centrado: true, espacio: 0 });
+    return h.doc.save();
+  }
+
+  /** Anexo I. La edad, el domicilio y la credencial de quien declara, la hora de cierre y las firmas se llenan a mano. */
+  async function llenarArf({ PDFLib, fontkit, letra, textos, acta }) {
+    const h = await hoja({ PDFLib, fontkit, letra });
+    const d = acta.datos || {}, antes = d.antes || {}, despues = d.despues || {}, extrema = d.extrema || {}, ambiente = d.ambiente || {};
+    const f = /^\d{4}-\d{2}-\d{2}$/.test(d.fecha || '') ? d.fecha : '';
+    const v = Object.assign(valores(acta), {
+      unidad: acta.unidad, lugar: d.lugar || acta.unidad, hechos: d.hechos, arfHora: d.hora, arfDia: f ? String(Number(f.slice(8, 10))) : '',
+      arfMes: f ? MESES[Number(f.slice(5, 7)) - 1] : '', arfAnio: f ? f.slice(0, 4) : '', previo: d.previo ? 'Sí' : 'No', folioPrevio: d.folioPrevio,
+    });
+    const TAM = 7.8;
+    // Aquí casi todo lo que queda en blanco se escribe a mano: renglones más largos que en el Anexo J.
+    const conEspacio = t => llenarCampos(t, v).replace(/_{4,}(?=\p{L})/gu, '$& ').replace(/_{4,}/g, '________________');
+    h.encabezado(textos, v);
+    h.parrafo(conEspacio(textos.apertura), TAM, { espacio: 4 });
+    h.parrafo(textos.hechosTitulo, 9, { centrado: true, espacio: 2 });
+    h.parrafo(conEspacio(textos.declarante), TAM, { espacio: 3 });
+    h.parrafo(llenarCampos(textos.relato, v), TAM, { espacio: 3 });
+    h.parrafo(textos.excursion, TAM, { espacio: 3 });
+    const REG = [150, 185, 185], fila = 12.5;
+    h.asegurar(20 + 4 * fila);
+    h.filaTabla(textos.registros.encabezados, 20, 6.8, REG);
+    [['fecha', fecha], ['hora', x => x], ['temperatura', x => x], ['instrumento', x => x]].forEach(([k, forma], i) =>
+      h.filaTabla([textos.registros.filas[i], forma(antes[k] || ''), forma(despues[k] || '')], fila, 7, REG));
+    h.bajar(4);
+    const grados = x => (x === undefined || x === '' ? '____' : x + ' °C');
+    h.parrafo(textos.tiempo + ': ' + (d.tiempo || '____'), TAM, { espacio: 1 });
+    h.parrafo(textos.extrema + ': ' + grados(extrema.temperatura) + '. ' + textos.instrumento + ': ' + (extrema.instrumento || '____'), TAM, { espacio: 1 });
+    h.parrafo(textos.ambienteMaxima + ': ' + grados(ambiente.maxima) + ' · ' + textos.ambienteMinima + ': ' + grados(ambiente.minima), TAM, { espacio: 1 });
+    h.parrafo(textos.notaDatalogger, NOTA, { espacio: 4 });
+    const COLS = [122, 88, 62, 54, 44, 44, 50, 56], pesos = n => (n === null ? '' : '$' + Number(n).toFixed(2));
+    const cabecera = () => h.filaTabla(textos.encabezados, 20, 6.8, COLS);
+    h.asegurar(34 + fila);
+    h.parrafo(textos.vacunasTitulo, 8.5, { centrado: true, espacio: 2 });
+    cabecera();
+    const filas = acta.renglones || [];
+    const precio = r => (r.precioUnitario === null || r.precioUnitario === undefined ? null : Number(r.precioUnitario));
+    filas.forEach(r => {
+      if (!h.cabe(fila)) { h.nuevaPagina(); cabecera(); }
+      const p = precio(r);
+      h.filaTabla([r.biologico, r.laboratorio, r.lote, fecha(r.caducidad), String(r.frascos), cifra(r.equivalenciaDosis), pesos(p), pesos(p === null ? null : p * r.frascos)], fila, 7, COLS);
+    });
+    h.asegurar(fila);
+    const suma = k => filas.reduce((t, r) => t + Number(r[k] || 0), 0);
+    // El importe total solo se escribe si se conoce el precio de todos los lotes.
+    const importe = filas.length && filas.every(r => precio(r) !== null) ? filas.reduce((t, r) => t + precio(r) * r.frascos, 0) : null;
+    h.filaTabla([textos.total, '', '', '', String(suma('frascos')), cifra(suma('equivalenciaDosis')), '', pesos(importe)], fila, 7, COLS);
+    h.bajar(4);
+    h.parrafo(llenarCampos(textos.previo, v), TAM, { espacio: 1 });
+    h.parrafo(textos.notaCovid, NOTA, { espacio: 4 });
+    h.parrafo(conEspacio(textos.cierre), TAM, { espacio: 6 });
+    const t = acta.testigos || [], mitad = UTIL / 2, firmas = textos.firmas;
+    h.asegurar(140);
+    h.parrafo(firmas.titulo, 9, { centrado: true, espacio: 0 });
+    h.firma('', [v.responsable, v.cargo].filter(Boolean).join(' · '), firmas.responsable, MARGEN, mitad, h.y());
+    h.firma('', '', firmas.redFrio, MARGEN + mitad, mitad, h.y());
+    h.bajar(56);
+    h.parrafo(firmas.testigos, 8, { centrado: true, espacio: 0 });
+    h.firma('', t[0], firmas.nombre, MARGEN, mitad, h.y());
+    h.firma('', t[1], firmas.nombre, MARGEN + mitad, mitad, h.y());
+    return h.doc.save();
+  }
+
+  return { llenar, llenarArf, valores };
 });
 
 window.ACTA_INACTIVACION = {"_origen":"docs/referencias_2026/Anexos_MV_2026_vias.xlsx, hoja ANEXO J (herramientas/textos_acta.py)","anexo":"ANEXO J","titulo":"ACTA ADMINISTRATIVA CIRCUNSTANCIADA PARA LA INACTIVACIÓN Y DESECHO DE FRASCOS DE VACUNAS","numero":"Número de Acta {numero}","apertura":"En la ciudad de {ciudad} siendo las {hora} horas del día {dia} del mes {mes} del año {anio}, el o la C. {responsable}, con cargo de {cargo}, que cumple su función en el estado de {estado}, con objeto de levantar la presente acta con motivo de sustentar la Inactivación y desecho de frascos con o sin residuos de las vacunas del programa de Vacunación Universal y/o COVID-19, a causa de {motivos}. Acto seguido, el personal antes mencionado se identifica con la credencial de elector No. ____. el o la C. {testigo1}, Credencial de elector, No. ____ el o la C. {testigo2}, Credencial de elector no. ____ el o la C. ____. Documento en el que aparece su fotografía, nombre y firma, el cual se tiene a la vista, se examina y entrega al portador, documentos que se anexan a la presente en copia simple. Enterado el declarante del motivo de la presente acta, protestan en términos de ley para conducirse con verdad y apercibido de las penas en que incurren los que declaran con falsedad del Artículo 247, Fracción I, del Código Penal Federal y el Artículo 23 de la Ley Federal de Responsabilidades Administrativas y con relación con lo que se pretende hacer constar en la presente acta, a continuación, se hacen constar los siguientes:","hechosTitulo":"HECHOS Y DECLARACIONES","hechos":"En el uso de la palabra el Responsable de la Unidad de Salud establece que el día {dia} del mes de {mes} del año {anio} a las {hora} hrs da fe de la inactivación de los frascos de vacunas descritas a continuación;","encabezados":["Fecha de recepción del biológico a la entidad","Nombre-Laboratorio productor de la vacuna *","Lote","Caducidad","Total de frascos inactivados","Equivalencia en dosis**"],"notaLaboratorio":"*Influenza, BCG, Hepatitis B, Neumocócica Conjugada 13 V, SRP, SR, DPT, Td, Tdpa, Rotavirus, Neumocócica 23 V, VPH, Pfizer BioNTech, AstraZeneca, Cansino Biologics, Sinovac, Sputnik V, Johnson & Johnson, Moderna, Hexavalente.","notaVacios":"** En caso de que la inactivación sea de frascos vacios, deberá colocar equivalencia en dosis en \"cero\".","cierre":"Lo anterior de conformidad con el Manual de Vacunación vigente, capítulo No. 13, Inactivación y Desecho de Vacunas, a fin de evitar el mal uso y/o reutilización de los frascos vacíos. Manifestando que es todo lo que tiene que declarar, previa lectura de la declaración, se ratifica y firma para su constancia. Toda vez que no existe algún otro asunto que tratar, se declara concluida la presente acta siendo las _____ horas del día _____, del mes _____ y año _____ , firmando al calce y margen de quienes en ella intervinieron para debida constancia legal.","firmas":{"titulo":"FIRMAS","testigo1":"TESTIGO 1","testigo2":"TESTIGO 2","nombreFirma":"Nombre y Firma","responsable":"Responsable de la Unidad de Salud o Coordinador de la Brigada Correcaminos","nombreCargoFirma":"Nombre, cargo y firma"},"pie":"“Las firmas que aparecen en la presente foja, forman parte del Acta Circunstanciada celebrada en la fecha {fecha}”."};
+window.ACTA_ARF = {"_origen":"docs/referencias_2026/Anexos_MV_2026_vias.xlsx, hoja ANEXO I (herramientas/textos_acta.py)","anexo":"ANEXO I","titulo":"ACTA ADMINISTRATIVA CIRCUNSTANCIADA DE ACCIDENTE DE RED DE FRÍO","numero":"Número de Acta {numero}","apertura":"En la ciudad de {ciudad} siendo las {hora} del día {dia} de {mes} del año {anio}, Los C. {responsable}, con cargo {cargo}, se constituye en las oficinas de {unidad}, ubicadas en {ciudad} con objeto de levantar la presente acta con motivo de sustentar la afectación de biológico por Accidente de Red de Frío (ARF). Acto seguido el personal antes mencionado se identifica con la credencial de elector No. ____. C. {testigo1} Credencial de elector No. ____ C. {testigo2}, credencial de elector no. ____ C. ____ documento en el que aparece su fotografía, nombre y firma, el cual se tiene a la vista, se examina y entrega al portador, documentos que se anexan a la presente en copia simple. Enterado el declarante del motivo de la presente acta, protestan en términos de ley para conducirse con verdad y apercibido de las penas en que incurren los que declaran con falsedad del Artículo 247, Fracción I, del Código Penal Federal y el Artículo 23 de la Ley Federal de Responsabilidades Administrativas y con relación con lo que se pretende hacer constar en la presente acta, a continuación, se hacen constar los siguientes:","hechosTitulo":"HECHOS Y DECLARACIONES","declarante":"En uso de la palabra el C. {responsable}, con el carácter ya señalado, por sus generalidades dijo llamarse como indica de ____años de edad, estado civil ____, originario de ____, ____, con domicilio en ____, numero____, colonia ____, ____, C.P. ____, identificándose con credencial de elector número ____, expresando bajo protesta de decir la verdad declara;","relato":"El día {arfDia} del mes de {arfMes} del año {arfAnio} a las {arfHora} hrs. se registró en {lugar} los siguientes hechos: {hechos}","excursion":"A continuación los datos resumidos de la excursión de temperatura","registros":{"encabezados":["","Datos del último registro de temperatura en rango normado (antes del accidente).","Datos de resguardo de la vacuna en rango de temperatura normado después del accidente"],"filas":["Fecha(dd/mm/aa)","Hora","Temperatura (°C)","Instrumento de corroboración"]},"tiempo":"Tiempo de exposición de la vacuna fuera de rango","extrema":"Temperatura máxima (o mínima) alcanzada de la vacuna fuera de rango","instrumento":"Instrumento de Corroboración","ambienteMaxima":"Temperatura ambiental máxima","ambienteMinima":"Temperatura ambiental mínima","notaDatalogger":"En el caso de que el instrumento de corroboración de temperatura sea el datalogger, es necesario enviar la tabla de datos, donde se especifique día, hora y °C de los días involucrados durante el ARF.","vacunasTitulo":"Descripción de vacunas involucradas en el ARF","encabezados":["Nombre de la vacuna","Laboratorio productor","Lote","Caducidad","Total de Frascos","Total de dosis","Precio unitario","Precio total"],"total":"TOTAL","previo":"¿Las vacunas accidentadas han sufrido un ARF previo?: {previo} En caso de que si indique el No. De Folio del ARF previo: {folioPrevio}","notaCovid":"* Las temperaturas de congelación o ultracongelación deberán estar en apego a las Guías Técnicas de COVID-19 disponibles en https://vacunacovid.gob.mx/wordpress/documentos-de-consulta/","cierre":"Manifestando que es todo lo que tiene que declarar previa lectura de la declaración la ratifica y firma para su constancia. De acuerdo con el Manual de Procedimientos de Vacunación Universal Vigente, Capítulo “CADENA DE FRÍO” accidentes en la cadena de frío y que dice: durante el desarrollo normal de las actividades en los servicios de inmunizaciones, es probable que se presenten situaciones de emergencia en las unidades refrigerantes; estas situaciones generalmente se presentan por descompostura de la unidad refrigerante; en situaciones generalmente se presentan descompostura de la unidad refrigerante o por interrupción de la energía eléctrica. Para ellos se debe disponer de un plan de acción en caso de contingencias que afecten las vacunas. En razón de lo anterior y toda vez que no existe algún otro asunto que tratar, se declara concluida la presente acta siendo las ____horas con____minutos del día, mes y año de su inicio, firmando calce y margen quienes en ella intervinieron para debida constancia legal.","firmas":{"titulo":"FIRMAS","responsable":"Nombre Responsable de la Unidad","redFrio":"Nombre Responsable de Red de Frío","testigos":"TESTIGOS DE ASISTENCIA","nombre":"Nombre"}};
 </script>
 <script>window.RECURSOS_CENSIA = {"jsqr":"assets/vendor/jsqr-1.4.0-bc40c8a15196.js","esaviXlsm":"assets/esavi/mascara-esavi-85b02e6fceed.xlsm"};</script>
 <script>window.RECURSOS_INFORMES = {"PlantillaSisUnidadMedica":"assets/informes/PlantillaSisUnidadMedica-3cc02a1c5777.txt","PlantillaSis06P":"assets/informes/PlantillaSis06P-6d0cca24d8bf.txt","PlantillaCampana":"assets/informes/PlantillaCampana-a094467c7a89.txt","PlantillaCensoCartillas":"assets/informes/PlantillaCensoCartillas-53214d4f6d4c.txt","FondoAnexo1A":"assets/informes/FondoAnexo1A-d234f9f30ba2.txt","FondoAnexo1B":"assets/informes/FondoAnexo1B-47531a1dd3b8.txt","FondoAnexo1C":"assets/informes/FondoAnexo1C-46a3552f19e0.txt","MapaAnexos":"assets/informes/MapaAnexos-9a978e7f6bf6.txt","LetraAnexos":"assets/informes/LetraAnexos-224518ee347d.txt","LibPdfLib":"assets/informes/LibPdfLib-d2c67d9366ca.txt","LibFontkit":"assets/informes/LibFontkit-9e3e4140ddb5.txt","FondoEsavi":"assets/informes/FondoEsavi-c965cf3bd68f.txt","MapaEsavi":"assets/informes/MapaEsavi-1ef87ddb6d76.txt"};</script>
@@ -3310,6 +3495,9 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       #existencias .ex-fila input, #existencias .ex-fila select { display:block; width:100%; margin-top:4px; }
       #existencias .ex-fila label.marca { display:flex; gap:8px; align-items:center; grid-column:1/-1; font-size:13px; }
       #existencias .ex-fila label.marca input { display:inline-block; width:20px; margin:0; }
+      #existencias .ex-detalle { display:contents; }
+      #existencias [hidden] { display:none; }
+      #existencias .ex-fila p[data-aviso] { grid-column:1/-1; margin:0; }
       #existencias .ex-grupo { border-top:1px solid #e3e9e4; padding-top:8px; margin-top:8px; }
       #existencias #exsTabla td { white-space:normal; }
     </style>
@@ -3361,8 +3549,8 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         <p><button type="button" class="btn sec" id="exsCAgregar">Agregar lote</button> <button type="button" class="btn" id="exsCGuardar">Guardar conteo</button></p>
       </fieldset>
       <fieldset id="exsInactivacion">
-        <legend>Inactivación</legend>
-        <p class="hint">Frascos abiertos que ya vencieron o se vaciaron, y frascos de lotes caducados. Confírmelos para generar el acta (Anexo J).</p>
+        <legend>Dar de baja frascos</legend>
+        <p class="hint">Merma, frascos vencidos o vacíos y lotes caducados. De preferencia lo hace el responsable de la unidad; también puede hacerlo la jefa de enfermería. Al guardar se descarga el acta oficial (Anexo J) en PDF tamaño carta y se avisa a la jurisdicción si hubo dosis perdidas.</p>
         <div id="exsIGrupos"></div>
         <details id="exsIAgregarBox"><summary>Agregar un frasco que el sistema no vio</summary>
           <div class="grid">
@@ -3374,6 +3562,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
           <p><button type="button" class="btn sec" id="exsAAgregar">Agregar a la lista</button></p>
           <ul id="exsALista"></ul>
         </details>
+        <div id="exsBDatos"></div>
         <div class="grid" id="exsTestigos">
           <div class="campo"><label for="exsTestigo1">Testigo 1 (opcional)</label><input id="exsTestigo1" autocomplete="off"></div>
           <div class="campo"><label for="exsTestigo2">Testigo 2 (opcional)</label><input id="exsTestigo2" autocomplete="off"></div>
@@ -3384,6 +3573,42 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         </div>
         <p><button type="button" class="btn sec" id="exsActaImprimir">Descargar acta</button></p>
         <ul id="exsActas"></ul>
+      </fieldset>
+      <fieldset id="exsArf" hidden>
+        <legend>Accidente de red de frío</legend>
+        <div id="exsArfPendientes"></div>
+        <details id="exsArfBox"><summary>Registrar un accidente</summary>
+          <p class="hint">Los frascos que marque quedan bloqueados hasta recibir el dictamen del CENSIA: no los use ni los tire. Se descarga el Anexo I en PDF tamaño carta y se avisa a la jurisdicción, que lo envía al CENSIA por el nivel estatal.</p>
+          <div class="grid" id="exsArfCampos">
+            <div class="campo"><label for="arfFecha">Fecha del accidente</label><input id="arfFecha" type="date"></div>
+            <div class="campo"><label for="arfHora">Hora</label><input id="arfHora" type="time"></div>
+            <div class="campo"><label for="arfLugar">Lugar donde ocurrió</label><input id="arfLugar" autocomplete="off" placeholder="P. ej. refrigerador de la unidad"></div>
+            <div class="campo"><label for="arfTiempo">Tiempo fuera de rango</label><input id="arfTiempo" autocomplete="off" placeholder="P. ej. 8 horas"></div>
+            <div class="campo"><label for="arfExtrema">Temperatura máxima o mínima que alcanzó (°C)</label><input id="arfExtrema" type="number" step="0.1" inputmode="decimal"></div>
+            <div class="campo"><label for="arfExtremaCon">Se midió con</label><input id="arfExtremaCon" autocomplete="off" placeholder="Termómetro, datalogger…"></div>
+            <div class="campo"><label for="arfAntesFecha">Último registro normal: fecha</label><input id="arfAntesFecha" type="date"></div>
+            <div class="campo"><label for="arfAntesHora">Último registro normal: hora</label><input id="arfAntesHora" type="time"></div>
+            <div class="campo"><label for="arfAntesTemp">Último registro normal: °C</label><input id="arfAntesTemp" type="number" step="0.1" inputmode="decimal"></div>
+            <div class="campo"><label for="arfAntesCon">Último registro normal: se midió con</label><input id="arfAntesCon" autocomplete="off"></div>
+            <div class="campo"><label for="arfDespuesFecha">Resguardo después: fecha</label><input id="arfDespuesFecha" type="date"></div>
+            <div class="campo"><label for="arfDespuesHora">Resguardo después: hora</label><input id="arfDespuesHora" type="time"></div>
+            <div class="campo"><label for="arfDespuesTemp">Resguardo después: °C</label><input id="arfDespuesTemp" type="number" step="0.1" inputmode="decimal"></div>
+            <div class="campo"><label for="arfDespuesCon">Resguardo después: se midió con</label><input id="arfDespuesCon" autocomplete="off"></div>
+            <div class="campo"><label for="arfMax">Temperatura ambiente máxima (°C)</label><input id="arfMax" type="number" step="0.1" inputmode="decimal"></div>
+            <div class="campo"><label for="arfMin">Temperatura ambiente mínima (°C)</label><input id="arfMin" type="number" step="0.1" inputmode="decimal"></div>
+            <div class="campo"><label for="arfPrevio">¿Estas vacunas tuvieron otro accidente antes?</label><select id="arfPrevio"><option value="">No</option><option value="SI">Sí</option></select></div>
+            <div class="campo" id="arfFolioCampo" hidden><label for="arfFolio">Folio del accidente anterior</label><input id="arfFolio" autocomplete="off"></div>
+            <div class="campo ancho"><label for="arfHechos">Qué pasó (sin datos de pacientes)</label><textarea id="arfHechos" rows="4" maxlength="1500"></textarea></div>
+          </div>
+          <p><strong>Frascos afectados</strong></p>
+          <div id="exsArfFilas"></div>
+          <div id="exsArfDatos"></div>
+          <div class="grid">
+            <div class="campo"><label for="arfTestigo1">Testigo 1 (opcional)</label><input id="arfTestigo1" autocomplete="off"></div>
+            <div class="campo"><label for="arfTestigo2">Testigo 2 (opcional)</label><input id="arfTestigo2" autocomplete="off"></div>
+          </div>
+          <p><button type="button" class="btn" id="arfGuardar">Registrar el accidente y descargar el acta</button></p>
+        </details>
       </fieldset>
       <fieldset id="exsResumen" hidden>
         <legend>Unidades con inactivación pendiente</legend>
@@ -5048,6 +5273,10 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
     conteoRegistrar: d => ['censia_conteo_registrar', { p_datos: sinSolicitud(d), p_solicitud: d.requestId }],
     inactivacionPendiente: clues => ['censia_inactivacion_pendiente', { p_clues: clues }],
     inactivacionConfirmar: (clues, d) => ['censia_inactivacion_confirmar', { p_clues: clues, p_datos: sinSolicitud(d), p_solicitud: d.requestId }],
+    // Merma y accidente de red de frío.
+    bajasConsultar: clues => ['censia_bajas', { p_clues: clues }],
+    arfRegistrar: (clues, d) => ['censia_arf_registrar', { p_clues: clues, p_datos: sinSolicitud(d), p_solicitud: d.requestId }],
+    arfDecidir: (clues, numero, d) => ['censia_arf_decidir', { p_clues: clues, p_numero: numero, p_datos: sinSolicitud(d), p_solicitud: d.requestId }],
     actaObtener: numero => ['censia_acta', { p_numero: numero }],
     inactivacionResumen: () => ['censia_inactivacion_resumen', {}],
     loteValidar: (biologico, lote, requestId) => ['censia_lote_validar', { p_biologico: biologico, p_lote: lote, p_solicitud: requestId }],
@@ -5081,7 +5310,7 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
       usuario: anonimo ? 'CAPTURA SIN CUENTA' : (ambito || rol), rol, ambito,
       nombre: m.nombre || '', captura: capacidades.indexOf('capturar') >= 0, administra: false,
       anonimo, verPersonas: !!m.verPersonas, capacidades, clues: m.clues || '',
-      inactivacionPendienteDesde: m.inactivacionPendienteDesde || null,
+      inactivacionPendienteDesde: m.inactivacionPendienteDesde || null, arfPendientes: m.arfPendientes || 0,
     };
   }
 
@@ -6940,7 +7169,7 @@ function aplicarPerfil() {
     $('#esaviMiUnidad').closest('label').hidden = true;
     activarTab('seguimiento');
   }
-  const aviso = avisoInactivacion(s.inactivacionPendienteDesde);
+  const aviso = avisoInactivacion(s.inactivacionPendienteDesde, s.arfPendientes);
   $('#avisoInactivacion').textContent = aviso;
   $('#avisoInactivacion').hidden = !aviso;
   aplicarVista();
@@ -10158,36 +10387,17 @@ $('#exDescargar').addEventListener('click', async () => {
 /* ---------- Existencias por frasco con Supabase (jst_api.censia_existencias…; motor/existencias_vista.js) ---------- */
 // Cada dosis aplicada descuenta del frasco abierto de su lote; aquí se ve lo que queda, se captura lo que llega,
 // se hace el conteo físico y el responsable confirma la inactivación (acta, Anexo J).
-let EXS = null, EXS_AGREGADOS = [], secuenciaExs = 0, idRecepcion = '', idConteo = '', idConfirmacion = '';
-function avisoInactivacion(desde) {
-  return desde ? 'Inactivación pendiente desde ' + fechaMx(desde) : '';
+let EXS = null, BAJAS = null, DATOS_LOTE = {}, EXS_AGREGADOS = [], idArf = '', idDecision = '', secuenciaExs = 0, idRecepcion = '', idConteo = '', idConfirmacion = '';
+function avisoInactivacion(desde, accidentes) {
+  return [desde ? 'Frascos por dar de baja desde ' + fechaMx(desde) : '',
+    accidentes ? 'Accidente de red de frío: frascos bloqueados en espera del dictamen del CENSIA' : ''].filter(Boolean).join(' · ');
 }
-function puedeConfirmar(s) {
-  return !!s && (s.capacidades || []).includes('inactivar_biologico');
-}
-function pieInactivacion(s) {
-  return puedeConfirmar(s)
-    ? '<p><button type="button" class="btn" id="exsConfirmar">Confirmar inactivación y descargar el acta</button></p>'
-    : '<p class="hint">La confirma el responsable de la unidad, con su cuenta de Nexo.</p>';
+function puedeDarBaja(s) {
+  return !!s && (s.capacidades || []).some(c => c === 'inactivar_biologico' || c === 'dar_baja_frascos');
 }
 /** Lotes que se ofrecen al capturar: los del catálogo y los que esa unidad agregó al recibir (sin validar). */
 function lotesDeUnidad(clues) {
   return window.ExistenciasVista ? window.ExistenciasVista.lotesParaCaptura(CAT.biologicos || [], clues) : (CAT.biologicos || []);
-}
-/** Lo que se manda a censia_inactivacion_confirmar: solo lo marcado; el sobrante solo si se corrigió. */
-function datosConfirmacion(renglones, agregados, testigos) {
-  const marcados = renglones.filter(r => r.marcado);
-  const frascos = marcados.filter(r => r.tipo === 'abierto').map(r => {
-    const f = { id: r.id }, motivo = String(r.motivo || '').trim();
-    if (String(r.sobrante).trim() !== '' && Number(r.sobrante) !== Number(r.restante)) f.sobrante = Number(r.sobrante);
-    if (motivo) f.motivo = motivo;
-    return f;
-  });
-  const cerrados = marcados.filter(r => r.tipo === 'cerrados')
-    .map(r => ({ biologico: r.biologico, lote: r.lote, frascos: Number(r.frascos), motivo: String(r.motivo || '').trim() }));
-  return { frascos, cerrados,
-    agregados: agregados.map(a => ({ biologico: a.biologico, lote: a.lote, fecha: a.fecha, motivo: String(a.motivo || '').trim() || 'vida del frasco abierto' })),
-    testigos: testigos.map(t => String(t || '').trim()).filter(Boolean) };
 }
 function msgExs(texto, error = false) {
   $('#exsMsg').textContent = texto;
@@ -10319,42 +10529,171 @@ $('#exsCGuardar').addEventListener('click', async () => {
 });
 
 async function cargarPendientes(clues) {
-  const pendiente = await llamar('inactivacionPendiente', clues);
-  const editable = puedeConfirmar(SESION);
-  const grupos = ExistenciasVista.gruposPendientes(pendiente);
-  $('#exsIGrupos').innerHTML = grupos.length
-    ? grupos.map(g => `<div class="ex-grupo"><p><strong>${esc(g.titulo)}</strong></p>${g.renglones.map(r => renglonInactivacion(r, editable)).join('')}</div>`).join('')
-    : '<p class="hint">No hay frascos por inactivar.</p>';
-  $('#exsIPie').innerHTML = pieInactivacion(SESION);
+  const editable = puedeDarBaja(SESION) && SESION.clues === clues;
+  const [pendiente, bajas] = await Promise.all([llamar('inactivacionPendiente', clues), editable ? llamar('bajasConsultar', clues) : null]);
+  BAJAS = bajas;
+  DATOS_LOTE = {};
   $('#exsIAgregarBox').hidden = !editable;
   $('#exsTestigos').hidden = !editable;
-  if (editable) $('#exsConfirmar').onclick = confirmarInactivacion;
-  if (SESION && SESION.rol === 'UNIDAD' && puedeConfirmar(SESION)) {
-    SESION.inactivacionPendienteDesde = pendiente.desde || null;
-    const aviso = avisoInactivacion(SESION.inactivacionPendienteDesde);
-    $('#avisoInactivacion').textContent = aviso;
-    $('#avisoInactivacion').hidden = !aviso;
+  $('#exsArf').hidden = !editable;
+  $('#exsIPie').innerHTML = editable ? '<p><button type="button" class="btn" id="exsConfirmar">Dar de baja y descargar el acta</button></p>'
+    : '<p class="hint">La baja la registra el responsable de la unidad o la jefa de enfermería, con su cuenta de Nexo.</p>';
+  if (!editable) {
+    const grupos = ExistenciasVista.gruposPendientes(pendiente);
+    $('#exsIGrupos').innerHTML = grupos.length
+      ? grupos.map(g => `<div class="ex-grupo"><p><strong>${esc(g.titulo)}</strong></p><ul>${g.renglones.map(r => `<li>${esc(r.texto)}</li>`).join('')}</ul></div>`).join('')
+      : '<p class="hint">No hay frascos por dar de baja.</p>';
+    $('#exsBDatos').innerHTML = '';
+    return;
   }
+  const filas = BajasVista.filas(bajas);
+  $('#exsIGrupos').innerHTML = filas.length ? filas.map(f => filaBaja(f, false)).join('') : '<p class="hint">No hay frascos en la unidad.</p>';
+  $('#exsArfFilas').innerHTML = filas.length ? filas.map(f => filaBaja(f, true)).join('') : '<p class="hint">No hay frascos en la unidad.</p>';
+  pintarDecisiones();
+  pintarDatosActa('#exsIGrupos', '#exsBDatos', false);
+  pintarDatosActa('#exsArfFilas', '#exsArfDatos', true);
+  $('#exsConfirmar').onclick = darDeBaja;
+  SESION.inactivacionPendienteDesde = pendiente.desde || null;
+  SESION.arfPendientes = bajas.arf.length;
+  const aviso = avisoInactivacion(SESION.inactivacionPendienteDesde, SESION.arfPendientes);
+  $('#avisoInactivacion').textContent = aviso;
+  $('#avisoInactivacion').hidden = !aviso;
 }
-function renglonInactivacion(r, editable) {
-  const no = editable ? '' : ' disabled';
-  if (r.tipo === 'abierto') {
-    return `<div class="ex-fila" data-tipo="abierto" data-id="${esc(String(r.id))}" data-restante="${esc(String(r.restante))}">
-      <label class="marca"><input type="checkbox" data-i="marcado" checked${no}> ${esc(r.texto)}</label>
-      <label>Sobrante (${r.unidad === 'ml' ? 'mL' : 'dosis'})<input data-i="sobrante" type="number" min="0" step="any" inputmode="decimal" value="${esc(String(r.restante))}"${no}></label>
-      <label>Motivo si corrige el sobrante<input data-i="motivo"${no}></label></div>`;
+/** Un frasco de la lista. En un accidente solo se marca (y cuántos cerrados); en una baja, además la causa y lo perdido. */
+function filaBaja(f, accidente) {
+  const marcada = !accidente && f.pendiente;
+  const campos = [];
+  if (f.tipo === 'cerrados') {
+    campos.push(`<label>¿Cuántos frascos?<input data-b="frascosBaja" type="number" min="1" max="${esc(String(f.frascos))}" inputmode="numeric" value="${marcada ? esc(String(f.frascos)) : ''}"></label>`);
   }
-  return `<div class="ex-fila" data-tipo="cerrados" data-biologico="${esc(r.biologico)}" data-lote="${esc(r.lote)}" data-motivo="${esc(r.motivo)}">
-    <label class="marca"><input type="checkbox" data-i="marcado" checked${no}> ${esc(r.texto)}</label>
-    <label>Frascos cerrados a inactivar<input data-i="frascos" type="number" min="1" max="${esc(String(r.frascos))}" inputmode="numeric" value="${esc(String(r.frascos))}"${no}></label></div>`;
+  if (!accidente) {
+    if (f.tipo === 'abierto') {
+      campos.push(`<label>${f.unidad === 'ml' ? 'mL perdidos' : 'Dosis perdidas'}<input data-b="sobrante" type="number" min="0" max="${esc(String(Number(f.capacidad)))}" step="any" inputmode="decimal" value="${esc(String(f.restante))}"></label>`);
+    }
+    campos.push(`<label>Causa<select data-b="causa"><option value="">${f.pendiente ? esc(f.motivo) : 'Elija…'}</option>${
+      BajasVista.CAUSAS.filter(c => f.tipo === 'abierto' || c[0] !== 'NO_CONSUMIDO').map(c => `<option value="${c[0]}">${esc(c[1])}</option>`).join('')}</select></label>`);
+    campos.push('<label data-si="OTRO" hidden>¿Cuál?<input data-b="causaTexto" maxlength="120"></label>');
+    if (f.tipo === 'abierto') campos.push('<label data-si="CORRIGE" hidden>¿Por qué corrige las dosis?<input data-b="motivoSobrante" maxlength="200"></label>');
+  }
+  return `<div class="ex-fila" data-clave="${esc(f.clave)}"><label class="marca"><input type="checkbox" data-b="marcado"${marcada ? ' checked' : ''}> ${esc(f.texto)}</label>
+    <span class="ex-detalle"${marcada ? '' : ' hidden'}>${campos.join('')}</span><p class="hint" data-aviso></p></div>`;
 }
-function leerRenglonesInactivacion() {
-  return [...document.querySelectorAll('#exsIGrupos .ex-fila')].map(d => {
-    const v = k => { const c = d.querySelector(`[data-i="${k}"]`); return c ? (c.type === 'checkbox' ? c.checked : c.value) : ''; };
-    return d.dataset.tipo === 'abierto'
-      ? { tipo: 'abierto', id: Number(d.dataset.id), restante: Number(d.dataset.restante), sobrante: v('sobrante'), motivo: v('motivo'), marcado: v('marcado') }
-      : { tipo: 'cerrados', biologico: d.dataset.biologico, lote: d.dataset.lote, frascos: v('frascos'), motivo: d.dataset.motivo, marcado: v('marcado') };
+function filasElegidas(caja) {
+  const todas = BajasVista.filas(BAJAS);
+  return [...document.querySelectorAll(caja + ' .ex-fila')].map(d => {
+    const o = Object.assign({}, todas.find(f => f.clave === d.dataset.clave));
+    d.querySelectorAll('[data-b]').forEach(c => { o[c.dataset.b] = c.type === 'checkbox' ? c.checked : c.value; });
+    return o;
+  }).filter(o => o.marcado);
+}
+/** Solo se pide lo que falta en la recepción de los lotes marcados (y el precio, en un accidente) y el cargo. */
+function pintarDatosActa(caja, destino, accidente) {
+  const elegidas = filasElegidas(caja), vistos = new Set();
+  const faltan = accidente
+    ? BAJAS.lotes.filter(l => elegidas.some(f => f.lote === l.lote && f.biologico === l.biologico)) : BajasVista.faltantes(BAJAS, elegidas);
+  const campo = (l, k, titulo, tipo) => `<div class="campo"><label>${titulo}<input data-l="${k}" type="${tipo}" value="${esc((DATOS_LOTE[l.biologico + '|' + l.lote] || {})[k] || '')}"></label></div>`;
+  const lotes = faltan.filter(l => !vistos.has(l.biologico + '|' + l.lote) && vistos.add(l.biologico + '|' + l.lote)).map(l =>
+    `<div data-lote-de="${esc(l.biologico + '|' + l.lote)}"><p><strong>${esc(l.biologico)} · lote ${esc(l.lote)}</strong></p><div class="grid">${
+      (l.laboratorio ? '' : campo(l, 'laboratorio', 'Laboratorio', 'text')) + (l.caducidad ? '' : campo(l, 'caducidad', 'Caducidad', 'date')) +
+      (accidente ? campo(l, 'precioUnitario', 'Precio por frasco (opcional)', 'number') : l.fechaEntidad ? '' : campo(l, 'fechaEntidad', 'Recepción en la entidad (opcional)', 'date'))}</div></div>`).join('');
+  const cargo = DATOS_LOTE.cargo === undefined ? BAJAS.cargo : DATOS_LOTE.cargo;
+  $(destino).innerHTML = elegidas.length || accidente
+    ? `${lotes ? '<p class="hint">Datos que faltan para el acta:</p>' + lotes : ''}<div class="grid"><div class="campo"><label>Su cargo<input data-l="cargo" maxlength="120" value="${esc(cargo)}"></label></div></div>` : '';
+}
+function lotesParaActa(elegidas) {
+  const usados = new Set(elegidas.map(f => f.biologico + '|' + f.lote));
+  return BAJAS.lotes.filter(l => usados.has(l.biologico + '|' + l.lote)).map(l => {
+    const d = DATOS_LOTE[l.biologico + '|' + l.lote] || {};
+    return Object.assign({}, l, { laboratorio: l.laboratorio || d.laboratorio, caducidad: l.caducidad || d.caducidad, fechaEntidad: l.fechaEntidad || d.fechaEntidad, precioUnitario: d.precioUnitario });
   });
+}
+const cargoActa = () => (DATOS_LOTE.cargo === undefined ? BAJAS.cargo : DATOS_LOTE.cargo);
+function alCambiarBaja(caja, destino, accidente, e) {
+  const l = e.target.closest('[data-l]');
+  if (l) {
+    if (l.dataset.l === 'cargo') { DATOS_LOTE.cargo = l.value; return; }
+    const clave = l.closest('[data-lote-de]').dataset.loteDe;
+    DATOS_LOTE[clave] = Object.assign({}, DATOS_LOTE[clave], { [l.dataset.l]: l.value });
+    return;
+  }
+  const c = e.target.closest('[data-b]');
+  if (!c) return;
+  const d = c.closest('.ex-fila'), v = k => { const x = d.querySelector(`[data-b="${k}"]`); return x ? x.value : ''; };
+  const f = BajasVista.filas(BAJAS).find(x => x.clave === d.dataset.clave);
+  d.querySelector('.ex-detalle').hidden = !d.querySelector('[data-b="marcado"]').checked;
+  d.querySelectorAll('[data-si]').forEach(x => {
+    x.hidden = x.dataset.si === 'OTRO' ? v('causa') !== 'OTRO' : v('sobrante') === '' || Number(v('sobrante')) === f.restante;
+  });
+  d.querySelector('[data-aviso]').textContent = accidente ? '' : BajasVista.avisoVigente(f, v('causa'));
+  if (c.dataset.b === 'marcado') pintarDatosActa(caja, destino, accidente);
+}
+/** Guarda y descarga. El acta ya existe aunque el PDF falle: se recarga la lista y se dice el número para volver a bajarla. */
+async function guardarConActa(btn, guardar, despues) {
+  btn.disabled = true;
+  try {
+    const lugar = lugarExs(), r = await guardar(lugar);
+    let falla = null;
+    if (r.acta) { try { await descargarActa(r.acta); } catch (e) { falla = e; } }
+    await cargarExistenciasFrasco(lugar);
+    if (falla) msgExs(`Acta ${r.acta} generada, pero no se pudo descargar (${falla.message}). Vuelva a descargarla con ese número.`, true);
+    else msgExs(despues(r));
+  } catch (e) { if (!e.sesion) msgExs(e.message, true); } finally { btn.disabled = false; }
+}
+async function darDeBaja() {
+  const elegidas = filasElegidas('#exsIGrupos');
+  const { errores, datos } = BajasVista.datosBaja({ elegidas, lotes: lotesParaActa(elegidas), cargo: cargoActa(), testigos: [$('#exsTestigo1').value, $('#exsTestigo2').value],
+    agregados: EXS_AGREGADOS.map(a => Object.assign({}, a, { motivo: a.motivo || 'vida del frasco abierto' })) });
+  if (errores.length) return msgExs(errores.join('. '), true);
+  await guardarConActa($('#exsConfirmar'), async lugar => {
+    idConfirmacion = idConfirmacion || nuevoIdAnimal();
+    const r = await llamar('inactivacionConfirmar', lugar, Object.assign({ requestId: idConfirmacion }, datos));
+    idConfirmacion = '';
+    EXS_AGREGADOS = [];
+    pintarAgregados();
+    return r;
+  }, r => `Acta ${r.acta} generada. Imprímala, fírmenla y guárdela con el registro de la unidad.`);
+}
+
+/* ---------- Accidente de red de frío (Anexo I) ---------- */
+async function registrarArf() {
+  const v = id => $(id).value.trim();
+  const elegidas = filasElegidas('#exsArfFilas');
+  const { errores, datos } = BajasVista.datosArf({ fecha: v('#arfFecha'), hora: v('#arfHora'), lugar: v('#arfLugar'), hechos: v('#arfHechos'), tiempo: v('#arfTiempo'),
+    antes: { fecha: v('#arfAntesFecha'), hora: v('#arfAntesHora'), temperatura: v('#arfAntesTemp'), instrumento: v('#arfAntesCon') },
+    despues: { fecha: v('#arfDespuesFecha'), hora: v('#arfDespuesHora'), temperatura: v('#arfDespuesTemp'), instrumento: v('#arfDespuesCon') },
+    extrema: { temperatura: v('#arfExtrema'), instrumento: v('#arfExtremaCon') }, ambiente: { maxima: v('#arfMax'), minima: v('#arfMin') },
+    previo: v('#arfPrevio') === 'SI', folioPrevio: v('#arfFolio'), cargo: cargoActa(), testigos: [v('#arfTestigo1'), v('#arfTestigo2')] },
+  elegidas, lotesParaActa(elegidas), hoyLocalISO());
+  if (errores.length) return msgExs(errores.join('. '), true);
+  await guardarConActa($('#arfGuardar'), async lugar => {
+    idArf = idArf || nuevoIdAnimal();
+    const r = await llamar('arfRegistrar', lugar, Object.assign({ requestId: idArf }, datos));
+    idArf = '';
+    document.querySelectorAll('#exsArfCampos input, #exsArfCampos textarea, #exsArfCampos select, #arfTestigo1, #arfTestigo2').forEach(c => { c.value = ''; });
+    $('#arfFolioCampo').hidden = true;
+    $('#exsArfBox').open = false;
+    return r;
+  }, r => `Acta ${r.acta} generada. Los frascos quedaron bloqueados: consérvelos en frío y separados hasta recibir el dictamen del CENSIA.`);
+}
+function pintarDecisiones() {
+  const decide = BAJAS.decide;
+  $('#exsArfPendientes').innerHTML = BAJAS.arf.map(a => `<div class="ex-grupo" data-arf="${esc(a.numero)}"><p><strong>En espera del dictamen del CENSIA: ${esc(a.numero)} · ${esc(fechaMx(a.fecha))}</strong></p>${
+    a.renglones.map(r => `<div class="ex-fila" data-biologico="${esc(r.biologico)}" data-lote="${esc(r.lote)}"><span>${esc(r.biologico)} · lote ${esc(r.lote)} · ${esc(String(r.frascos))} frasco(s) · ${esc(String(Number(r.dosis)))} dosis</span>${decide
+      ? `<label>¿Qué dice el dictamen?<select data-d="decision"><option value="">Aún no llega</option><option value="USAR">Se pueden usar</option><option value="DESECHAR">Se desechan</option></select></label>` : ''}</div>`).join('')}${decide
+      ? `<div class="grid"><div class="campo"><label>Folio del dictamen<input data-d="folio" maxlength="60" autocomplete="off"></label></div><div class="campo"><label>Fecha del dictamen<input data-d="fecha" type="date" min="${esc(a.fecha)}" max="${esc(hoyLocalISO())}"></label></div></div>
+         <p><button type="button" class="btn" data-decidir>Registrar el dictamen</button></p>` : '<p class="hint">El dictamen lo registra el responsable de la unidad.</p>'}</div>`).join('');
+}
+async function decidirArf(caja, btn) {
+  const renglones = [...caja.querySelectorAll('.ex-fila')].map(d => ({ biologico: d.dataset.biologico, lote: d.dataset.lote,
+    decision: d.querySelector('[data-d="decision"]').value }));
+  const { errores, datos } = BajasVista.datosDecision(renglones, { folio: caja.querySelector('[data-d="folio"]').value, fecha: caja.querySelector('[data-d="fecha"]').value });
+  if (errores.length) return msgExs(errores.join('. '), true);
+  await guardarConActa(btn, async lugar => {
+    idDecision = idDecision || nuevoIdAnimal();
+    const r = await llamar('arfDecidir', lugar, caja.dataset.arf, Object.assign({ requestId: idDecision, cargo: BAJAS.cargo }, datos));
+    idDecision = '';
+    return r;
+  }, r => [r.usados ? `${r.usados} frasco(s) vuelven a la existencia.` : '', r.acta ? `Acta de desecho ${r.acta} generada: imprímala y fírmenla.` : ''].filter(Boolean).join(' '));
 }
 function pintarAgregados() {
   $('#exsALista').innerHTML = EXS_AGREGADOS.map((a, i) =>
@@ -10371,28 +10710,18 @@ $('#exsAAgregar').addEventListener('click', () => {
   ['#exsALote', '#exsAMotivo'].forEach(id => { $(id).value = ''; });
   pintarAgregados();
 });
-$('#exsInactivacion').addEventListener('input', () => { idConfirmacion = ''; });
-async function confirmarInactivacion() {
-  const d = datosConfirmacion(leerRenglonesInactivacion(), EXS_AGREGADOS, [$('#exsTestigo1').value, $('#exsTestigo2').value]);
-  if (!d.frascos.length && !d.cerrados.length && !d.agregados.length) return msgExs('Marque los frascos que va a inactivar', true);
-  if (d.frascos.some(f => 'sobrante' in f && !f.motivo)) return msgExs('Escriba el motivo de cada sobrante que corrigió', true);
-  const btn = $('#exsConfirmar');
-  btn.disabled = true;
-  try {
-    idConfirmacion = idConfirmacion || nuevoIdAnimal();
-    const lugar = lugarExs();
-    const r = await llamar('inactivacionConfirmar', lugar, Object.assign({ requestId: idConfirmacion }, d));
-    idConfirmacion = '';
-    EXS_AGREGADOS = [];
-    pintarAgregados();
-    // El acta ya existe: aunque el PDF falle, se recarga la lista y se muestra el número para volver a descargarla.
-    let fallaPdf = null;
-    try { await descargarActa(r.acta); } catch (e) { fallaPdf = e; }
-    await cargarExistenciasFrasco(lugar);
-    if (fallaPdf) msgExs(`Acta ${r.acta} generada, pero no se pudo descargar (${fallaPdf.message}). Vuelva a descargarla con ese número.`, true);
-    else msgExs(`Acta ${r.acta} generada. Imprímala, fírmenla y guárdela con el registro de la unidad.`);
-  } catch (e) { if (!e.sesion) msgExs(e.message, true); } finally { btn.disabled = false; }
-}
+$('#exsInactivacion').addEventListener('input', e => { idConfirmacion = ''; if (BAJAS) alCambiarBaja('#exsIGrupos', '#exsBDatos', false, e); });
+$('#exsArfBox').addEventListener('input', e => {
+  idArf = '';
+  $('#arfFolioCampo').hidden = $('#arfPrevio').value !== 'SI';
+  if (BAJAS) alCambiarBaja('#exsArfFilas', '#exsArfDatos', true, e);
+});
+$('#arfGuardar').addEventListener('click', registrarArf);
+$('#exsArfPendientes').addEventListener('input', () => { idDecision = ''; });
+$('#exsArfPendientes').addEventListener('click', e => {
+  const b = e.target.closest('[data-decidir]');
+  if (b) decidirArf(b.closest('[data-arf]'), b);
+});
 async function letraActa() {
   const ruta = window.RECURSOS_CENSIA && window.RECURSOS_CENSIA.letra;
   if (!ruta) return null;  // sin letra publicada, el acta sale en Helvetica
@@ -10401,7 +10730,8 @@ async function letraActa() {
 async function descargarActa(numero) {
   const [acta, , letra] = await Promise.all([llamar('actaObtener', numero), cargarLibreria('pdflib'), letraActa()]);
   if (letra) await cargarLibreria('fontkit');
-  const bytes = await LlenadoActa.llenar({ PDFLib, fontkit: window.fontkit, letra, textos: window.ACTA_INACTIVACION, acta });
+  const arf = acta.tipo === 'arf';
+  const bytes = await LlenadoActa[arf ? 'llenarArf' : 'llenar']({ PDFLib, fontkit: window.fontkit, letra, textos: arf ? window.ACTA_ARF : window.ACTA_INACTIVACION, acta });
   const nombre = 'Acta_' + acta.numero + '.pdf';
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
   const a = document.createElement('a');
