@@ -5435,7 +5435,9 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
       return previa || edad === null || (edad >= 11 && edad <= 49) ? '' : `${vacuna}: corresponde a personas de 11 a 49 años que viven con VIH`;
     }
     if (v === 'VPH') {
-      if (previa || edad === null) return '';
+      if (previa) return '';
+      if ((vacunas || []).some(x => /^VPH/.test(norm(x.vacuna)))) return 'VPH: es de dosis única y la persona ya tiene registrada una vacuna contra el VPH';
+      if (edad === null) return '';
       if (edad < 9) return 'VPH: a partir de quinto de primaria (9 años o más)';
       if (sexo === 'H' && edad > 12) return 'VPH: en hombres solo quinto de primaria u 11 años no escolarizados; después, solo por VIH';
       if (edad > 16) return 'VPH: después de los 16 años solo por VIH o protocolo de violación sexual';
@@ -10511,6 +10513,7 @@ async function arrancar() {
     if (window.BOLETO_PORTAL) {
       const boleto = window.BOLETO_PORTAL;
       window.BOLETO_PORTAL = '';
+      if (window.SUPABASE_CENSIA) return pedirEntrada('Para continuar, escriba aquí su usuario y contraseña de Nexo.');
       try { guardarSesion(await llamar('entrarConBoleto', boleto)); }
       catch (e) { return pedirEntrada(e.message); }
     }
