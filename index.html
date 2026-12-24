@@ -4942,11 +4942,23 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
   <section id="imprimir" role="tabpanel" aria-labelledby="tab-imprimir" class="tab">
     <div class="page-heading"><div><p class="eyebrow">DOCUMENTACIÓN OFICIAL</p><h2 id="heading-imprimir" tabindex="-1">Impresión de anexos</h2><p class="description">Genera los anexos CENSIA con la información de tu unidad, en el formato oficial de 2026.</p></div></div>
     <fieldset>
+      <legend>Unidad de la consulta</legend>
+      <div class="grid">
+        <div class="campo ancho">Unidad (CLUES o nombre) * <input id="impClues" autocomplete="off" placeholder="Escriba la CLUES o el nombre de la unidad"></div>
+        <div class="campo">Unidad <input id="impUnidad" readonly></div>
+        <div class="campo">Región IMSS Bienestar <input id="impRegion" readonly></div>
+      </div>
+      <details>
+        <summary class="hint">Filtrar por jurisdicción o municipio (opcional)</summary>
+        <div class="grid">
+          <div class="campo">Jurisdicción <input id="impJur" autocomplete="off" placeholder="Escriba para filtrar"></div>
+          <div class="campo">Municipio de la unidad <input id="impMun" autocomplete="off" placeholder="Escriba para filtrar"></div>
+        </div>
+      </details>
+    </fieldset>
+    <fieldset>
       <legend>Imprimir anexos en el formato oficial CENSIA</legend>
       <div class="grid">
-        <div class="campo">Jurisdicción <input id="impJur" autocomplete="off" placeholder="Escriba para filtrar"></div>
-        <div class="campo">Municipio de la unidad <input id="impMun" autocomplete="off" placeholder="Escriba para filtrar"></div>
-        <div class="campo">CLUES o nombre de unidad <input id="impClues" autocomplete="off" placeholder="Escriba la CLUES o el nombre de la unidad"><small class="hint" id="impUnidadNombre"></small></div>
         <div class="campo">Anexo
           <select id="impAnexo">
             <option value="1-A">1-A (0 a 9 años)</option>
@@ -8547,6 +8559,7 @@ function aplicarPerfil() {
       CBI.impMun.fijar(u.municipio, true);
       actualizarImp();
       CBI.impClues.fijar(u.clues, true);
+      actualizarImp();  // nombre y región de la unidad
     }
     ['jurisdiccion', 'munUnidad', 'clues', 'impJur', 'impMun', 'impClues'].forEach(id => { $('#' + id).readOnly = true; });
   }
@@ -9865,14 +9878,31 @@ function actualizarTodo() {
 }
 
 function inicializarPeriodosImp() {
-  const hoy = hoyLocalISO(), inicioMes = hoy.slice(0, 7) + '-01';
+  const hoy = hoyLocalISO(), mes = hoy.slice(0, 7), inicioMes = mes + '-01';
   for (const [desde, hasta] of [['#impDesde', '#impHasta'], ['#censoInvDesde', '#censoInvHasta'], ['#migrantesDesde', '#migrantesHasta'], ['#sis06Desde', '#sis06Hasta']]) {
     const d = $(desde), h = $(hasta);
     if (d && !d.value) d.value = inicioMes;
     if (h && !h.value) h.value = hoy;
   }
   const sisMes = $('#sisMes');
-  if (sisMes && !sisMes.value) sisMes.value = hoy.slice(0, 7);
+  if (sisMes && !sisMes.value) sisMes.value = mes;
+  const campDesde = $('#campDesde');
+  if (campDesde && !campDesde.value) {
+    const dt = new Date(hoy + 'T12:00:00Z');
+    const diff = (dt.getUTCDay() + 6) % 7;
+    dt.setUTCDate(dt.getUTCDate() - diff);
+    let lunes = dt.toISOString().slice(0, 10);
+    if (campDesde.min && lunes < campDesde.min) lunes = campDesde.min;
+    if (campDesde.max && lunes > campDesde.max) lunes = campDesde.max;
+    campDesde.value = lunes;
+  }
+  const campMes = $('#campMes');
+  if (campMes && !campMes.value) {
+    let cm = mes;
+    if (campMes.min && cm < campMes.min) cm = campMes.min;
+    if (campMes.max && cm > campMes.max) cm = campMes.max;
+    campMes.value = cm;
+  }
 }
 
 function actualizarImp() {
@@ -9892,8 +9922,9 @@ function actualizarImp() {
     const jurs = uniq(U.filter(r => r.municipio === m), 'jurisdiccion');
     if (jurs.length === 1) CBI.impJur.fijar(jurs[0].v, true);
   }
-  const nom = $('#impUnidadNombre');
-  if (nom) nom.textContent = sel ? sel.unidad : '';
+  const uEl = $('#impUnidad'), rEl = $('#impRegion');
+  if (uEl) uEl.value = sel ? sel.unidad : '';
+  if (rEl) rEl.value = sel ? (sel.region || '') : '';
   actualizarCasasInforme();
 }
 
@@ -12605,6 +12636,7 @@ function pintarCatalogos() {
   inicializarPeriodosImp();
   const guardada = unidadLocal();
   if (!CB.clues.valor && guardada && CAT.unidades.some(r => r.clues === guardada)) CB.clues.fijar(guardada, true);
+  if (!CBI.impClues.valor && guardada && CAT.unidades.some(r => r.clues === guardada)) CBI.impClues.fijar(guardada, true);
   actualizarTodo();
   refrescarPersona();
   if (PINTADO !== SESION.rol) aplicarPerfil();
