@@ -6559,6 +6559,8 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
  * TransporteCENSIA.crear({url, sesion, fetch, localidades, cp}) -> llamar(fn, ...args)
  *   sesion: SesionNexo.crear(...); localidades y cp: URL de assets/catalogos/*.json (con ?v=huella).
  * Un 401 renueva la sesión una vez y repite lo mismo; un error que empieza con SESION: se lanza tal cual.
+ * Si el servidor contestó que no lo hizo, el error lleva rechazada (y acceso si fue por sesión o permiso); sin esa marca
+ * no se sabe si se guardó.
  * Navegador: window.TransporteCENSIA; Node: module.exports.
  */
 (function (raiz, fabrica) {
@@ -6571,6 +6573,7 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
 
   /** El requestId de SolicitudesCENSIA viaja como p_solicitud, no dentro de los datos. */
   const sinSolicitud = d => { const c = Object.assign({}, d); delete c.requestId; return c; };
+  const rechazo = (mensaje, acceso) => Object.assign(new Error(mensaje), { rechazada: true, acceso: !!acceso });
   const soloCon = o => Object.keys(o).reduce((r, k) => (o[k] ? Object.assign(r, { [k]: o[k] }) : r), {});
 
   // fn -> (args) => [rpc, parámetros, (respuesta) => lo que devolvía Apps Script]
@@ -6661,14 +6664,15 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
           body: JSON.stringify(parametros || {}),
         });
         if (r.status === 401) {
-          if (intento > 0) throw new Error('SESION: Su sesión venció; vuelva a entrar');
+          if (intento > 0) throw rechazo('SESION: Su sesión venció; vuelva a entrar', true);
           await sesion.renovar();
           continue;
         }
         const d = await r.json().catch(() => null);
+        if (!r.ok && d && d.message && r.status < 500 && r.status !== 408) throw rechazo(d.message, r.status === 403);
         if (!r.ok) throw new Error((d && d.message) || ('Servidor no disponible (HTTP ' + r.status + ')'));
         // Algunos rechazos vuelven como {error} para que la base guarde el intento (no se deshace).
-        if (d && typeof d === 'object' && !Array.isArray(d) && typeof d.error === 'string' && d.error) throw new Error(d.error);
+        if (d && typeof d === 'object' && !Array.isArray(d) && typeof d.error === 'string' && d.error) throw rechazo(d.error);
         return d;
       }
     }
@@ -12631,10 +12635,14 @@ async function arrancar() {
       const pase = window.PASE_NEXO;
       window.PASE_NEXO = '';
       try { await supabase_().sesion.entrarConPase(pase); } catch (e) { return pedirEntrada(e.message); }
+      // Ya hay cuenta: al recargar se pregunta de nuevo, en vez de abrir la captura general.
+      try { sessionStorage.removeItem(SIN_CUENTA_ELEGIDO); } catch (e) { /* sin almacenamiento */ }
     } else if (urlNexo() && !supabase_().sesion.actual() && !eligioSinCuenta()) return pedirEntrada();
     let guardado = CatalogosCENSIA.leer();
-    // Solo en el acceso general: con cuenta del portal nada se muestra antes de validar.
-    if (!PINTADO && guardado && guardado.sesion && !(SESION && SESION.ficha)) {
+    // Solo en el acceso general: con cuenta (del portal o de Nexo) nada se muestra antes de validar.
+    const abierta = window.SUPABASE_CENSIA && supabase_().sesion.actual();
+    const conCuenta = (SESION && SESION.ficha) || (abierta && !abierta.anonimo);
+    if (!PINTADO && guardado && guardado.sesion && !conCuenta) {
       SESION = Object.assign({ ficha: '' }, guardado.sesion);
       CAT = guardado.catalogos;
       pintarCatalogos();
@@ -12654,7 +12662,8 @@ async function arrancar() {
     }
     // El modo abierto sigue sin persistirse la ficha; los permisos llegan del servidor.
     SESION = Object.assign({ ficha: SESION ? SESION.ficha : '' }, inicio.sesion);
-    if (PINTADO && !recibido.cambiaron) CAT.biologicos = recibido.catalogos.biologicos;
+    // Con otro perfil se vuelve a armar la pantalla aunque los catálogos sean los mismos.
+    if (PINTADO === SESION.rol && !recibido.cambiaron) CAT.biologicos = recibido.catalogos.biologicos;
     else { CAT = recibido.catalogos; pintarCatalogos(); }
     pintarLotes();
     $('#estadoCatalogos').textContent = 'Catálogos disponibles';
