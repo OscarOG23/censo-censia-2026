@@ -1653,7 +1653,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
      * Formato SINBA-SIS-06-P-2026 con las dosis APLICADAS en la unidad un día o un periodo de hasta 31 días
      * (sin BAJA). Lo que no encaja se devuelve en pendientes (solo folio). f = { clues, desde, hasta }
      */
-    function generarExcelSis06P(f) {
+    function conteoSis06p(f) {
       f = f || {};
       if (!f.clues) throw new Error('Seleccione la unidad (CLUES)');
       fuente.exigirClues(f.clues);
@@ -1666,7 +1666,19 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
       const personas = {};
       fuente.registros().filter(r => r.estatus !== 'BAJA').forEach(r => { personas[r.folio] = r; });
       const aplicaciones = aplicadasDe(personas, f.clues, desde, hasta);
-      const conteo = m.Sis06p.contar({ personas: personas, aplicaciones: aplicaciones }, m.Sis.clasificar);
+      return { desde, hasta, conteo: m.Sis06p.contar({ personas: personas, aplicaciones: aplicaciones }, m.Sis.clasificar) };
+    }
+
+    /** Lo que se anotaría en el SIS-06-P, sin abrir la plantilla. */
+    function resumenSis06p(f) {
+      const { conteo } = conteoSis06p(f);
+      return { contadas: conteo.contadas, pendientes: conteo.pendientes, soloTotal: conteo.soloTotal,
+        omitidas: conteo.omitidas, influenza: conteo.influenza };
+    }
+
+    function generarExcelSis06P(f) {
+      f = f || {};
+      const { desde, hasta, conteo } = conteoSis06p(f);
       const u = unidadDe(f.clues);
       const geo = fuente.unidadGeo(f.clues) || {};
       const x = mascara('PlantillaSis06P');
@@ -1714,10 +1726,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
       const desde = f.desde || '';
       const hasta = f.hasta || '9999-12-31';
       const vacunas = fuente.vacunasPorFolio();
-      const enPeriodo = fecha => fecha >= desde && fecha <= hasta;
-      const lista = fuente.registros()
-        .filter(r => r.anexo === f.anexo && r.estatus !== 'BAJA')
-        .filter(r => (vacunas[r.folio] || []).some(v => v.origen === 'APLICADA' && v.clues === f.clues && enPeriodo(v.fecha)))
+      const lista = personasDeAnexo(f, f.anexo)
         .sort((a, b) => [a.paterno, a.materno, a.nombre].join(' ')
           .localeCompare([b.paterno, b.materno, b.nombre].join(' '), 'es'));
       const unidad = unidadDe(f.clues);
@@ -1745,6 +1754,26 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
           fecha: { nombre: fuente.fechaHoy() }
         }
       };
+    }
+
+    /** Quién entra en un anexo: la misma regla para el PDF y para el conteo sin nombres. */
+    function personasDeAnexo(f, anexo) {
+      const desde = f.desde || '', hasta = f.hasta || '9999-12-31';
+      const vacunas = fuente.vacunasPorFolio();
+      return fuente.registros()
+        .filter(r => r.anexo === anexo && r.estatus !== 'BAJA')
+        .filter(r => (vacunas[r.folio] || []).some(v => v.origen === 'APLICADA' && v.clues === f.clues && v.fecha >= desde && v.fecha <= hasta));
+    }
+
+    /** Personas que saldrían en cada anexo, sin nombres. f = { clues, desde, hasta } */
+    function conteoAnexos(f) {
+      if (!f || !f.clues) throw new Error('Seleccione la unidad (CLUES)');
+      fuente.exigirClues(f.clues);
+      const filas = ANEXOS.map(anexo => {
+        const l = personasDeAnexo(f, anexo);
+        return { anexo, total: l.length, mujeres: l.filter(r => r.sexo === 'M').length, hombres: l.filter(r => r.sexo === 'H').length };
+      });
+      return { filas, total: filas.reduce((t, x) => t + x.total, 0) };
     }
 
     function resumenCampana(f) {
@@ -1814,7 +1843,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
     }
 
     return { informeSisBiologicos, generarExcelSisUnidadMedica, generarExcelSis06P, dosisAplicadas, datosParaAnexos,
-      resumenCampana, generarInformeCampana, resumen };
+      resumenCampana, generarInformeCampana, resumen, conteoAnexos, resumenSis06p };
   }
 
   return { crear, registros, vacunasPorFolio, aplicacionDeFila, ANEXOS };
@@ -2331,7 +2360,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
     return null;
   }
 
-  function contar({ pacientes, aplicaciones, clues, desde, hasta, casa }) {
+  function contar({ pacientes, aplicaciones, clues, desde, hasta, casa, permitirVacio }) {
     if (!Campana.fechaISO(desde) || !Campana.fechaISO(hasta) || desde > hasta) throw new Error('Indique un periodo válido');
     const personas = new Map(pacientes.filter(p => p.estatus !== 'BAJA' && ['REGULAR','IRREGULAR'].includes(norm(p.estatusMigratorio))).map(p => [p.folio, p]));
     const celdas = {}, pendientes = [], casas = new Set();
@@ -2355,7 +2384,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
       [edad, genero, migracion, 'O'].forEach(c => celdas[c + fila]++);
       total++;
     }
-    if (!total && !pendientes.length) throw new Error('No hay dosis aplicadas a personas migrantes en el periodo seleccionado');
+    if (!total && !pendientes.length && !permitirVacio) throw new Error('No hay dosis aplicadas a personas migrantes en el periodo seleccionado');
     return { celdas, total, pendientes, fueraDeCasa, casas: [...casas].sort((a, b) => a.localeCompare(b, 'es')) };
   }
 
@@ -2378,7 +2407,10 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
     r.hojas[0].setDataFromString(Object.entries(hoja(datos)).reduce((xml, [ref, valor]) => H.ponerCelda(xml, ref, valor), r.hojas[0].getDataAsString()));
     return r.partes;
   }
-  return { contar, hoja, llenar, PREFIJO };
+  const EDADES = [['D', 'Menores de 1 año'], ['E', '1 a 4 años'], ['F', '5 a 9 años'], ['G', '10 a 19 años'], ['H', '20 a 59 años'], ['I', '60 años y más']];
+  /** Dosis por grupo de edad, de las mismas celdas que se escriben en el formato. */
+  const porEdad = celdas => EDADES.map(([c, grupo]) => ({ grupo, total: RENGLONES.reduce((t, n) => t + celdas[c + n], 0) }));
+  return { contar, hoja, llenar, porEdad, PREFIJO };
 });
 
 /* Formatos oficiales llenos en PDF tamaño carta: censo nominal de temporada invernal, Anexo M (migrantes) y certificado
@@ -3108,6 +3140,20 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
         casas: r.casas, variosLugares, pendientes: r.pendientes, avisos };
     }
 
+    const conteoAnexos = f => informe(f, conteo(null), (x, f) => x.conteoAnexos(f));
+    const resumenSis06p = f => informe(f, conteo(null), (x, f) => x.resumenSis06p(f));
+    /* Consultas numéricas: la misma regla del formato con la ventana sin nombres y sin abrir plantillas. */
+    async function conteoInvernal(f) {
+      const filas = Censo().filas(await datosFormato(f, false));
+      const marcadas = cols => filas.filter(x => cols.some(c => x.celdas[c] === 'X')).length;
+      return { total: filas.length, influenza: marcadas(['AG', 'AH', 'AI']), covid: marcadas(['AJ', 'AK', 'AL']), avisos: filas.avisos };
+    }
+    async function conteoMigrantes(f) {
+      const A = Migrantes();
+      const r = A.contar({ ...await datosFormato(f, false), permitirVacio: true });
+      return { total: r.total, edades: A.porEdad(r.celdas), casas: r.casas, pendientes: r.pendientes };
+    }
+
     // El SQL ya calcula el resumen (con la misma regla de resumen() en informes.js): se entrega tal cual.
     const resumen = () => rpc('censia_resumen', {});
 
@@ -3196,7 +3242,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
 
     return { informeSisBiologicos, generarExcelSisUnidadMedica, generarExcelSis06P, dosisAplicadas, datosParaAnexos,
       recursosAnexo, resumenCampana, generarInformeCampana, resumen, existenciasFormato, informeEstadoNutricional, codigoLibreria,
-      censoNominalInvernal, anexoMigrantes, certificadoAntirrabico, movimientoMensual, anexoK, anexoA, anexoKJurisdiccion };
+      censoNominalInvernal, anexoMigrantes, conteoAnexos, resumenSis06p, conteoInvernal, conteoMigrantes, certificadoAntirrabico, movimientoMensual, anexoK, anexoA, anexoKJurisdiccion };
   }
 
   return { crear };
@@ -4179,8 +4225,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
       return (textos[url] = textos[url] || pedirTexto(url).catch(e => { delete textos[url]; throw e; }));
     };
 
-    async function generarExcelCensoCartillas(f) {
-      f = f || {};
+    async function entregasDelMes(f) {
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(f.mes || ''))) throw new Error('Indique el mes del censo');
       if (!f.clues) throw new Error('Seleccione la unidad (CLUES)');
       const datos = await rpc('censia_censo_cartillas_datos', { p_clues: f.clues, p_mes: f.mes });
@@ -4191,6 +4236,23 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
         clues: f.clues,
         mes: f.mes,
       });
+      return { datos, filas, excluidas };
+    }
+
+    /** Entregas que saldrían en el censo, por tipo de cartilla, sin abrir la plantilla. f = { clues, mes } */
+    async function resumenCensoCartillas(f) {
+      const { datos, filas, excluidas } = await entregasDelMes(f || {});
+      const porTipo = {};
+      const fuera = new Set(excluidas.map(e => e.id));
+      (datos.entregas || []).filter(e => e.estado !== 'ANULADA' && e.clues === f.clues && String(e.fecha).slice(0, 7) === f.mes && !fuera.has(e.id))
+        .forEach(e => { porTipo[e.tipo] = (porTipo[e.tipo] || 0) + 1; });
+      return { total: filas.length, filas: Object.keys(porTipo).sort().map(tipo => ({ tipo, total: porTipo[tipo] })), excluidas };
+    }
+
+    async function generarExcelCensoCartillas(f) {
+      f = f || {};
+      const { datos, filas, excluidas } = await entregasDelMes(f);
+      const { cartillas: C, zip: Zip } = depsDe();
       const u = datos.unidad || {};
       const partes = await Zip.abrir(bytesDeBase64((await recurso('PlantillaCensoCartillas')).trim()));
       const hoja = hojaDePartes(partes, 'Hoja1');
@@ -4208,7 +4270,7 @@ var SIS06P_MAPA = {"hoja":"SINBA-SIS-06-P","paginas":[1,67],"encabezados":{"unid
       return { nombre, base64: base64DeBytes(bytes), entregas: filas.length, excluidas };
     }
 
-    return { generarExcelCensoCartillas };
+    return { generarExcelCensoCartillas, resumenCensoCartillas };
   }
 
   return { crear };
@@ -4288,7 +4350,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     <button type="button" id="tab-captura" role="tab" aria-controls="captura" aria-selected="true" class="activo" data-tab="captura"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg><span>Personas</span></button>
     <button type="button" id="tab-seguimiento" role="tab" aria-controls="seguimiento" aria-selected="false" class="" data-tab="seguimiento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Seguimiento</span></button>
     <button type="button" id="tab-resumen" role="tab" aria-controls="resumen" aria-selected="false" class="" data-tab="resumen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Resumen</span></button>
-    <button type="button" id="tab-imprimir" role="tab" aria-controls="imprimir" aria-selected="false" class="" data-tab="imprimir"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6zM18 11h.01"/></svg><span>Imprimir anexos</span></button>
+    <button type="button" id="tab-imprimir" role="tab" aria-controls="imprimir" aria-selected="false" class="" data-tab="imprimir"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6zM18 11h.01"/></svg><span>Información y reportes</span></button>
     <button type="button" id="tab-esavi" role="tab" aria-controls="esavi" aria-selected="false" class="" data-tab="esavi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/><path d="M12 8v5M12 16h.01"/></svg><span>ESAVI <b id="cuentaAlertas" class="etq ATRASADA" hidden></b></span></button>
     <button type="button" id="tab-animales" role="tab" aria-controls="animales" aria-selected="false" class="" data-tab="animales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="11" r="2"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="19" cy="11" r="2"/><path d="M12 11c-3 0-6 5-5 7.500s4 .500 5 .500 4 2 5-.500-2-7.500-5-7.500z"/></svg><span>Perros y gatos</span></button>
     <button type="button" id="tab-existencias" role="tab" aria-controls="existencias" aria-selected="false" class="" data-tab="existencias"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span>Existencias</span></button>
@@ -4743,12 +4805,12 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     </div>
     <!-- Con Supabase: existencia por frasco que se descuenta con cada dosis, recepción, conteo e inactivación con acta. -->
     <div id="exsFrasco" hidden>
-      <div class="grid"><div class="campo"><label for="exsLugar">Unidad o cámara</label><select id="exsLugar"></select></div></div>
+      <div class="grid" id="exsLugarBloque"><div class="campo"><label for="exsLugar">Unidad o cámara</label><select id="exsLugar"></select></div></div>
       <fieldset>
         <legend>Existencia actual</legend>
         <p class="hint" id="exsArranque"></p>
         <div class="tabla-wrap"><table id="exsTabla"><thead><tr><th>Biológico</th><th>Lote</th><th>Caducidad</th><th>Cerrados</th><th>Abierto</th><th>Dosis</th><th>Aviso</th></tr></thead><tbody></tbody></table></div>
-        <p><button type="button" class="btn sec" id="exsFormato" hidden>Descargar Formato Existencias PVU (Excel)</button></p>
+        <p id="exsFormatoBloque"><button type="button" class="btn sec" id="exsFormato" hidden>Descargar Formato Existencias PVU (Excel)</button></p>
         <div id="exsFormatosMov" hidden>
           <hr>
           <div class="grid">
@@ -4818,11 +4880,13 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
           <div class="campo"><label for="exsTestigo2">Testigo 2 (opcional)</label><input id="exsTestigo2" autocomplete="off"></div>
         </div>
         <div id="exsIPie"></div>
+        <div id="exsActaBloque">
         <div class="grid">
           <div class="campo"><label for="exsActaNumero">Volver a descargar un acta (número)</label><input id="exsActaNumero" placeholder="AI-CLUES-2026-001" autocomplete="off"></div>
         </div>
         <p><button type="button" class="btn sec" id="exsActaImprimir">Descargar acta</button></p>
         <ul id="exsActas"></ul>
+        </div>
       </fieldset>
       <fieldset id="exsArf" hidden>
         <legend>Accidente de red de frío</legend>
@@ -4938,10 +5002,38 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
     </fieldset>
   </section>
 
-  <!-- IMPRIMIR ANEXOS -->
+  <!-- CENTRO DE INFORMACIÓN Y REPORTES (motor/centro_reportes.js) -->
   <section id="imprimir" role="tabpanel" aria-labelledby="tab-imprimir" class="tab">
-    <div class="page-heading"><div><p class="eyebrow">DOCUMENTACIÓN OFICIAL</p><h2 id="heading-imprimir" tabindex="-1">Impresión de anexos</h2><p class="description">Genera los anexos CENSIA con la información de tu unidad, en el formato oficial de 2026.</p></div></div>
-    <fieldset>
+    <style>
+      .cr-cabecera { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin:0 0 14px; }
+      #crAmbito { font-size:13px; font-weight:650; color:var(--verde); border:1px solid var(--borde); border-radius:8px; padding:9px 12px; background:var(--surface); }
+      #crAmbito:empty { display:none; }
+      #crBuscar { max-width:320px; }
+      #crLista { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:8px; margin-bottom:14px; }
+      .cr-detalle { background:var(--surface); border:1px solid var(--borde); border-radius:13px; min-width:0; scroll-margin-top:72px; }
+      .cr-item { display:block; width:100%; min-height:58px; text-align:left; background:var(--surface); border:1px solid var(--borde); border-radius:11px; padding:9px 12px; font:inherit; font-size:14px; font-weight:650; color:var(--ink); cursor:pointer; }
+      .cr-item small { display:block; font-size:11px; font-weight:400; color:var(--muted); }
+      .cr-item:hover { border-color:var(--verde); }
+      .cr-item[aria-pressed=true] { background:var(--verde); border-color:var(--verde); color:#fff; } .cr-item[aria-pressed=true] small { color:#dcebe4; }
+      .cr-detalle { padding:18px; }
+      .cr-titulo { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; } .cr-titulo h3 { margin:0; font-size:18px; }
+      #crFav, .cr-vista { min-height:44px; background:none; border:1px solid var(--borde); border-radius:8px; padding:8px 12px; font:inherit; font-size:12px; color:var(--ink); cursor:pointer; }
+      #crFav[aria-pressed=true] { background:var(--gold-soft); color:var(--gold); }
+      #crVistas { display:flex; gap:6px; margin:12px 0; } .cr-vista[aria-pressed=true] { background:var(--verde); border-color:var(--verde); color:#fff; font-weight:650; }
+      #crNumerico, #crAcceso { margin-top:14px; }
+      #imprimir .cr-oculto, #imprimir .cr-sin-permiso, #imprimir [data-reporte][hidden] { display:none !important; }
+      .cr-bloque { border:1px solid var(--borde); border-radius:11px; padding:12px 14px; margin-top:12px; } .cr-bloque h4, #crResultado h4 { margin:0 0 8px; font-size:14px; }
+      .cr-paquete { background:var(--brand-soft); }
+      #crRedFrio hr { border:0; border-top:1px solid var(--borde); margin:16px 0; }
+      .cr-totales { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:14px 0; }
+      .cr-total { border:1px solid var(--borde); border-radius:10px; padding:12px; background:var(--page); }
+      .cr-total small { display:block; font-size:11px; color:var(--muted); } .cr-total b { font-size:28px; color:var(--verde); font-variant-numeric:tabular-nums; }
+      #crResultado td.cr-barra { font-weight:700; background:linear-gradient(90deg, var(--brand-soft) var(--parte), transparent var(--parte)); }
+      @media (max-width:600px) { #crLista { grid-template-columns:1fr 1fr; } #crBuscar { max-width:none; } .cr-item { min-height:52px; font-size:13px; } .cr-item small { display:none; } .cr-detalle { padding:14px; } }
+    </style>
+    <div class="page-heading"><div><p class="eyebrow">DOCUMENTACIÓN OFICIAL</p><h2 id="heading-imprimir" tabindex="-1">Información y reportes</h2><p class="description">Centro de Información y Reportes: consulte los números de su unidad y genere los formatos oficiales.</p></div></div>
+    <div class="cr-cabecera"><span id="crAmbito"></span><input type="search" id="crBuscar" placeholder="Buscar formato o clave…" aria-label="Buscar formato" autocomplete="off"></div>
+    <fieldset id="impUnidadBloque">
       <legend>Unidad de la consulta</legend>
       <div class="grid">
         <div class="campo ancho">Unidad (CLUES o nombre) * <input id="impClues" autocomplete="off" placeholder="Escriba la CLUES o el nombre de la unidad"></div>
@@ -4956,90 +5048,137 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         </div>
       </details>
     </fieldset>
-    <fieldset>
-      <legend>Imprimir anexos en el formato oficial CENSIA</legend>
-      <div class="grid">
-        <div class="campo">Anexo
-          <select id="impAnexo">
-            <option value="1-A">1-A (0 a 9 años)</option>
-            <option value="1-B">1-B (10 a 19 años)</option>
-            <option value="1-C">1-C (20+ y embarazadas)</option>
-          </select>
+    <div id="crLista" role="group" aria-label="Catálogo de reportes"></div>
+      <div class="cr-detalle" id="crDetalle" aria-live="polite">
+        <div class="cr-titulo"><div><h3 id="crTitulo"></h3><p class="hint" id="crDesc"></p></div><button type="button" id="crFav" aria-pressed="false">☆ Favorito</button></div>
+        <div id="crVistas" role="group" aria-label="Vista del reporte"></div>
+
+        <!-- Parámetros: se comparten entre los reportes que usan el mismo dato. -->
+        <div data-reporte="anexos" data-solo="formato">
+          <div class="grid">
+            <div class="campo">Anexo
+              <select id="impAnexo">
+                <option value="1-A">1-A (0 a 9 años)</option>
+                <option value="1-B">1-B (10 a 19 años)</option>
+                <option value="1-C">1-C (20+ y embarazadas)</option>
+                <option value="todos">Los tres en un solo PDF</option>
+              </select>
+            </div>
+            <div class="campo">Papel
+              <select id="impPapel">
+                <option value="">Oficio (tamaño del formato)</option>
+                <option value="carta">Carta (hoja completa, ajustada)</option>
+              </select>
+            </div>
+          </div>
         </div>
-        <div class="campo">Papel
-          <select id="impPapel">
-            <option value="">Oficio (tamaño del formato)</option>
-            <option value="carta">Carta (hoja completa, ajustada)</option>
-          </select>
+        <div data-reporte="anexos dosis">
+          <div class="grid">
+            <div class="campo">Periodo desde <input type="date" id="impDesde"></div>
+            <div class="campo">Periodo hasta <input type="date" id="impHasta"></div>
+          </div>
         </div>
-        <div class="campo">Periodo desde <input type="date" id="impDesde"></div>
-        <div class="campo">Periodo hasta <input type="date" id="impHasta"></div>
-      </div>
-      <p class="hint">Incluye a quien se registró en el periodo o recibió en él una dosis aplicada en la unidad, con su esquema completo (también las dosis previas).
-        Una hoja por cada 10 personas (1-A, 1-B) o 12 (1-C), ordenadas por apellido. No incluye registros en BAJA.
-        Zona, delegación, sector, manzana, AGEB del encabezado y la columna de códigos se llenan a mano.</p>
-      <button class="btn" type="button" id="btnImprimir" onclick="imprimirAnexo()">Generar PDF</button>
-      <button class="btn sec" type="button" id="btnConteo" onclick="contarDosisAplicadas()">Dosis aplicadas del periodo</button>
-      <hr>
+        <div data-reporte="sis cartillas">
+          <div class="grid"><div class="campo">Mes <input type="month" id="sisMes"></div></div>
+        </div>
+        <div data-reporte="campana">
       <div class="grid">
-        <div class="campo">Concentrado invernal por <select id="campModo"><option value="semana">Semana (7 días)</option><option value="mes">Mes (por semanas)</option><option value="temporada">Toda la temporada (por meses)</option></select></div>
+        <div class="campo">Periodo de la campaña <select id="campModo"><option value="semana">Semana (7 días)</option><option value="mes">Mes (por semanas)</option><option value="temporada">Toda la temporada (por meses)</option><option value="rango">Periodo libre (solo lista nominal)</option></select></div>
         <div class="campo" id="campDesdeCampo">Primer día de la semana <input type="date" id="campDesde" min="2026-10-12" max="2027-04-02"></div>
         <div class="campo" id="campMesCampo" hidden>Mes <input type="month" id="campMes" min="2026-10" max="2027-04"></div>
       </div>
       <p class="hint" id="campPista">Cada columna del formato es un día.</p>
-      <p class="hint">Genera una copia del formato nacional aprobado, sin cambiar tamaño, colores ni columnas. Los antecedentes no cuentan como aplicaciones; los casos sin clasificación quedan en el reporte de calidad aparte.</p>
-      <button class="btn sec" type="button" id="btnCampana">Generar Excel oficial de campaña</button>
-      <div id="censoInvernalBloque" hidden>
-        <hr>
-        <b>Censo nominal de temporada invernal</b>
-        <div class="grid">
-          <div class="campo">Periodo desde <input type="date" id="censoInvDesde"></div>
-          <div class="campo">Periodo hasta <input type="date" id="censoInvHasta"></div>
         </div>
-        <button class="btn sec" type="button" id="btnCensoInv">Censo nominal invernal (Excel)</button>
-        <button class="btn sec" type="button" id="btnCensoInvPdf">Censo nominal invernal (PDF carta)</button>
-        <ul id="censoInvAvisos" class="hint" role="status"></ul>
-      </div>
-      <div id="anexoMigrantesBloque" hidden>
-        <hr>
-        <b>Anexo M · Dosis aplicadas a población migrante</b>
-        <div class="grid">
-          <div class="campo">Periodo desde <input type="date" id="migrantesDesde"></div>
-          <div class="campo">Periodo hasta <input type="date" id="migrantesHasta"></div>
-          <div class="campo" id="migrantesCasaCampo" hidden>Casa del migrante <select id="migrantesCasa"><option value="">Todos los lugares</option></select></div>
+        <div data-reporte="campana">
+          <div class="grid" id="campRango" hidden>
+            <div class="campo">Periodo desde <input type="date" id="censoInvDesde"></div>
+            <div class="campo">Periodo hasta <input type="date" id="censoInvHasta"></div>
+          </div>
+          <p class="hint" id="campPeriodo"></p>
         </div>
-        <button class="btn sec" type="button" id="btnMigrantes">Anexo M (Excel)</button>
-        <button class="btn sec" type="button" id="btnMigrantesPdf">Anexo M (PDF carta)</button>
-        <ul id="migrantesAvisos" class="hint" role="status"></ul>
-      </div>
-      <hr>
-      <div class="campo">Mes del informe SIS <input type="month" id="sisMes"></div>
-      <p class="hint">Informe SIS · hoja 8 "Aplicación de biológicos" (máscara 2026): cuenta las dosis aplicadas en la unidad seleccionada durante el mes,
+        <div data-reporte="migrantes">
+          <div class="grid">
+            <div class="campo">Periodo desde <input type="date" id="migrantesDesde"></div>
+            <div class="campo">Periodo hasta <input type="date" id="migrantesHasta"></div>
+            <div class="campo" id="migrantesCasaCampo" data-solo="formato" hidden>Casa del migrante <select id="migrantesCasa"><option value="">Todos los lugares</option></select></div>
+          </div>
+        </div>
+
+        <div data-reporte="redfrio" data-solo="formato" id="crRedFrio"></div>
+
+        <div id="crNumerico">
+          <button class="btn" type="button" id="crConsultar">Consultar</button>
+          <div id="crResultado" role="status"></div>
+        </div>
+        <div id="crAcceso" hidden>
+          <p class="hint">Este formato se genera en su sección, con los mismos datos y permisos de siempre.</p>
+          <button class="btn" type="button" id="crIr">Abrir en su sección</button>
+        </div>
+
+        <div data-reporte="anexos" data-solo="formato">
+          <p class="hint">Incluye a quien se registró en el periodo o recibió en él una dosis aplicada en la unidad, con su esquema completo (también las dosis previas).
+        Una hoja por cada 10 personas (1-A, 1-B) o 12 (1-C), ordenadas por apellido. No incluye registros en BAJA.
+        Zona, delegación, sector, manzana, AGEB del encabezado y la columna de códigos se llenan a mano.</p>
+          <button class="btn" type="button" id="btnImprimirDirecto">Imprimir</button>
+          <button class="btn sec" type="button" id="btnImprimir" onclick="imprimirAnexo()">Generar PDF</button>
+        </div>
+        <div data-reporte="campana" data-solo="formato">
+          <div class="cr-bloque" id="campConcentrado">
+            <h4>Concentrado · cuántas dosis</h4>
+            <p class="hint">Copia del formato nacional, sin cambiar tamaño, colores ni columnas. Los antecedentes no cuentan; los casos sin clasificación salen en el reporte de calidad.</p>
+            <button class="btn" type="button" id="btnCampana">Generar Excel oficial de campaña</button>
+          </div>
+          <div class="cr-bloque" id="censoInvernalBloque" data-cap="ver_personas">
+            <h4>Lista nominal · a quién se vacunó</h4>
+            <button class="btn" type="button" id="btnCensoInv">Censo nominal invernal (Excel)</button>
+            <button class="btn sec" type="button" id="btnCensoInvPdf">Censo nominal invernal (PDF carta)</button>
+            <ul id="censoInvAvisos" class="hint" role="status"></ul>
+          </div>
+        </div>
+        <div data-reporte="migrantes" data-solo="formato" id="anexoMigrantesBloque">
+          <button class="btn" type="button" id="btnMigrantes">Anexo M (Excel)</button>
+          <button class="btn sec" type="button" id="btnMigrantesPdf">Anexo M (PDF carta)</button>
+          <ul id="migrantesAvisos" class="hint" role="status"></ul>
+        </div>
+        <div data-reporte="sis" data-solo="formato">
+          <div class="cr-bloque cr-paquete">
+            <h4>Paquete del mes</h4>
+            <p class="hint">Un ZIP con la máscara SIS, el CSV y el SIS-06-P del mes completo.</p>
+            <button class="btn" type="button" id="btnPaqueteSis">Descargar paquete SIS</button>
+          </div>
+          <div class="cr-bloque">
+            <h4>Máscara SIS y CSV</h4>
+          <p class="hint">Informe SIS · hoja 8 "Aplicación de biológicos" (máscara 2026): cuenta las dosis aplicadas en la unidad seleccionada durante el mes,
         con indígenas, afromexicanos y migrantes, y genera el CSV para revisión y carga. Las dosis que no encajan en el formato se listan para corregirlas antes de entregar.</p>
-      <button class="btn sec" type="button" id="btnSis" onclick="informeSis()">Informe SIS de biológicos</button>
-      <div id="sisResultado" hidden></div>
-      <div id="nutBloque" hidden>
-        <p class="hint">Estado nutricional de los menores de 20 años vacunados en la unidad durante ese mes, con los grupos y claves de la máscara SIS (hoja TARJETAS: Peso para la Talla e Índice de masa corporal).</p>
-        <button class="btn sec" type="button" id="btnNutricional">Estado nutricional de vacunados</button>
-        <div id="nutResultado" hidden></div>
-      </div>
-      <hr>
-      <p class="hint">Censo mensual de Cartillas Nacionales de Salud: usa la unidad y el mes del informe SIS de arriba y genera el Excel con las entregas vigentes de ese mes.</p>
-      <button class="btn sec" type="button" id="btnCensoCart">Censo de cartillas (Excel)</button>
-      <div id="censoCartRes" hidden></div>
-      <hr>
-      <div class="grid">
-        <div class="campo">Día del formato SIS-06-P (o primer día) <input type="date" id="sis06Desde"></div>
-        <div class="campo">Último día (solo si es un periodo) <input type="date" id="sis06Hasta"></div>
-      </div>
-      <p class="hint">Registro de aplicación de biológicos SINBA-SIS-06-P-2026, ya sin los renglones tachados: cuenta las dosis aplicadas en la unidad seleccionada ese día,
+          <button class="btn" type="button" id="btnSis" onclick="informeSis()">Informe SIS de biológicos</button>
+          <div id="sisResultado" hidden></div>
+                  </div>
+        </div>
+        <div data-reporte="sis">
+          <div class="cr-bloque">
+            <h4>SIS-06-P</h4>
+        <div class="cr-sis06">
+          <div class="grid">
+            <div class="campo">Día del formato SIS-06-P (o primer día) <input type="date" id="sis06Desde"></div>
+            <div class="campo">Último día (solo si es un periodo) <input type="date" id="sis06Hasta"></div>
+          </div>
+        </div>
+          <div data-solo="formato">
+          <p class="hint">Registro de aplicación de biológicos SINBA-SIS-06-P-2026, ya sin los renglones tachados: cuenta las dosis aplicadas en la unidad seleccionada ese día,
         o en un periodo de hasta 31 días, por edad, con afromexicanos, indígenas y migrantes; la antiinfluenza va en «Otros biológicos» por grupo de edad. Se imprime en dos hojas oficio horizontales. Las dosis que no encajan en el formato se listan para corregirlas.</p>
-      <button class="btn sec" type="button" id="btnSis06p">Formato SIS-06-P (Excel)</button>
-      <div id="sis06pRes" hidden></div>
-      <div id="impMsg" class="msg" role="status" aria-live="polite"></div>
-      <ul id="impAvisos" class="hint"></ul>
-      <div id="impConteo" class="tabla-wrap" hidden></div>
-    </fieldset>
+          <button class="btn" type="button" id="btnSis06p">Formato SIS-06-P (Excel)</button>
+          <div id="sis06pRes" hidden></div>
+                  </div>
+          </div>
+        </div>
+        <div data-reporte="cartillas" data-solo="formato">
+          <p class="hint">Censo mensual de Cartillas Nacionales de Salud: usa la unidad y el mes elegidos y genera el Excel con las entregas vigentes de ese mes.</p>
+          <button class="btn" type="button" id="btnCensoCart">Censo de cartillas (Excel)</button>
+          <div id="censoCartRes" hidden></div>
+        </div>
+        <div id="impMsg" class="msg" role="status" aria-live="polite"></div>
+        <ul id="impAvisos" class="hint"></ul>
+    </div>
   </section>
 
   <!-- SEGUIMIENTO DE ESAVI (Esavi.js · Lineamientos PVU 2026 §5.5) -->
@@ -8117,6 +8256,389 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
 
 </script>
 
+<!-- GENERADO por motor/empaquetar.js — no editar a mano. -->
+<script>
+/* Centro de Información y Reportes (pantalla #imprimir): catálogo declarativo, búsqueda, favoritos, forma común de los
+ * resultados numéricos y el control de la pantalla. No calcula nada del censo ni decide permisos: pide a las mismas
+ * rutas de informes, y lo que se ofrece copia las capacidades que ya exige el servidor (jst_censia.sql), que es
+ * quien las aplica. Ocultar aquí es comodidad, no seguridad.
+ *   CentroReportes.disponibles({ capacidades, supabase, rol, pestanas }) -> reportes con sus vistas y consultas
+ *   CentroReportes.buscar(lista, texto) · favoritos(almacen, {usuario, puesto}) · firma(filtro) · numerico(consulta, respuesta)
+ *   CentroReportes.periodoCampana(Campana, {modo, desde, mes}) · paqueteSis({llamar, clues, mes})
+ *   CentroReportes.montar(opciones) -> { pintar() }   (solo navegador)
+ * Navegador: window.CentroReportes; Node: module.exports.
+ */
+(function (raiz, fabrica) {
+  if (typeof module === 'object' && module.exports) module.exports = fabrica();
+  else raiz.CentroReportes = fabrica();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const FORMATOS = 'generar_formatos', NOMBRES = 'ver_personas';
+
+  /* requiere: capacidades para ver el reporte; requiereFormato: las que además pide su archivo.
+   * consultas: rutas de la vista numérica (supabase: solo con Supabase; apps: también existe en Apps Script).
+   * pestana: su formato vive en otra pestaña; acceso = se abre allá; integrado = sus controles se traen aquí.
+   * periodo: campos que identifican la consulta. */
+  const REGISTRO = [
+    { id: 'anexos', titulo: 'Censo nominal', sub: 'Anexos 1-A, 1-B y 1-C · PDF', desc: 'Censo oficial por grupo de edad: un anexo o los tres juntos.',
+      alias: '1a 1b 1c imprimir paquete', formato: true, requiere: [FORMATOS], requiereFormato: [NOMBRES],
+      consultas: [{ fn: 'conteoAnexos' }], periodo: ['impDesde', 'impHasta'] },
+    { id: 'cartillas', titulo: 'Cartillas', sub: 'Censo de entregas · Excel', desc: 'Cartillas Nacionales de Salud entregadas en el mes.',
+      alias: 'cartilla entregas cns censo', formato: true, requiere: [FORMATOS, NOMBRES],
+      consultas: [{ fn: 'resumenCensoCartillas' }], periodo: ['sisMes'] },
+    { id: 'dosis', titulo: 'Dosis aplicadas', sub: 'Conteo por biológico', desc: 'Aplicaciones de la unidad en el periodo, por vacuna y dosis (sin antecedentes ni bajas).',
+      alias: 'conteo biologicos vacunas', requiere: [FORMATOS], consultas: [{ fn: 'dosisAplicadas', apps: true }], periodo: ['impDesde', 'impHasta'] },
+    { id: 'sis', titulo: 'SIS', sub: 'Máscara, SIS-06-P y nutrición', desc: 'Informe de biológicos (hoja 8), SIS-06-P y estado nutricional; cada archivo o el paquete del mes.',
+      alias: 'hoja 8 mascara csv sinba 06p registro diario peso talla imc tarjetas paquete', formato: true, requiere: [FORMATOS],
+      consultas: [{ fn: 'informeSisBiologicos', titulo: 'Biológicos del mes (hoja 8)', apps: true },
+        { fn: 'informeEstadoNutricional', titulo: 'Estado nutricional del mes' },
+        { fn: 'resumenSis06p', titulo: 'SIS-06-P (días elegidos)' }], periodo: ['sisMes', 'sis06Desde', 'sis06Hasta'] },
+    { id: 'campana', titulo: 'Campaña invernal', sub: 'Concentrado y lista nominal', desc: 'Un solo periodo para los dos documentos: el concentrado cuenta dosis; la lista nominal dice a quién se vacunó.',
+      alias: 'influenza covid neumococo temporada censo nominal invernal concentrado semana', formato: true, requiere: [FORMATOS],
+      consultas: [{ fn: 'resumenCampana', titulo: 'Concentrado de dosis' }, { fn: 'conteoInvernal', titulo: 'Lista nominal', supabase: true }],
+      periodo: ['campModo', 'campDesde', 'campMes', 'censoInvDesde', 'censoInvHasta'] },
+    { id: 'migrantes', titulo: 'Migrantes', sub: 'Anexo M · Excel o PDF', desc: 'Dosis aplicadas a población migrante en el periodo.',
+      alias: 'casa del migrante anexo m', formato: true, requiere: [FORMATOS], supabase: true,
+      consultas: [{ fn: 'conteoMigrantes' }], periodo: ['migrantesDesde', 'migrantesHasta'] },
+    { id: 'redfrio', titulo: 'Red de frío', sub: 'Existencias, Anexos K y A, actas', desc: 'Todos los formatos de red de frío del lugar elegido.',
+      alias: 'existencias pvu inventario lotes movimiento mensual anexo k conciliacion anexo a tarjeta control actas anexo j anexo i inactivacion accidente merma',
+      formato: true, requiere: [FORMATOS], supabase: true, pestana: 'existencias', integrado: true },
+    { id: 'esavi', titulo: 'ESAVI', sub: 'Reportes y estudios', desc: 'Seguimiento de eventos, estudio en PDF o Excel y filas para la máscara.',
+      alias: 'evento adverso estudio dge vigilancia', requiere: [], pestana: 'esavi', acceso: { foco: 'btnEstFilas' } },
+    { id: 'antirrabica', titulo: 'Antirrábica', sub: 'Certificados · PDF', desc: 'Certificado individual o en blanco.',
+      alias: 'rabia perro gato certificado', requiere: [], pestana: 'animales', acceso: { foco: 'btnCertBlanco' } },
+  ];
+  const FAVORITOS_INICIALES = [];
+
+  const plano = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function buscar(lista, texto) {
+    const palabras = plano(texto).split(/\s+/).filter(Boolean);
+    if (!palabras.length) return lista;
+    const frase = palabras.join(' ');
+    const de = r => plano([r.titulo, r.sub, r.alias, r.id].join(' '));
+    const exactos = lista.filter(r => de(r).includes(frase));
+    return exactos.length ? exactos : lista.filter(r => palabras.every(p => de(r).includes(p)));
+  }
+
+  function disponibles({ capacidades, supabase, rol, pestanas }) {
+    // Apps Script no declara capacidades: se conserva lo que la pantalla ya ofrecía (su servidor revisa cada llamada).
+    const puede = lista => !supabase || (lista || []).every(c => (capacidades || []).includes(c));
+    return REGISTRO.filter(r => (supabase || !r.supabase) && puede(r.requiere) && (!r.pestana || (pestanas || []).includes(r.pestana)))
+      .map(r => {
+        const consultas = (r.consultas || []).filter(c => supabase || c.apps);
+        const vistas = [r.formato && puede(r.requiereFormato) && 'formato', consultas.length && 'numerico'].filter(Boolean);
+        return Object.assign({}, r, { consultas, vistas });
+      })
+      .filter(r => r.acceso || r.vistas.length);
+  }
+
+  /** Solo ids de reportes, por usuario y puesto; nada de datos de personas ni resultados. */
+  function favoritos(almacen, { usuario, puesto } = {}) {
+    const clave = 'censia.favoritos.' + (usuario || '') + '|' + (puesto || '');
+    let lista = FAVORITOS_INICIALES.slice();
+    try {
+      const guardada = JSON.parse(almacen.getItem(clave));
+      if (Array.isArray(guardada)) lista = guardada.filter(id => REGISTRO.some(r => r.id === id));
+    } catch (e) { /* sin almacenamiento: quedan los iniciales */ }
+    return {
+      lista: () => lista.slice(),
+      alternar(id) {
+        lista = lista.includes(id) ? lista.filter(x => x !== id) : lista.concat(id);
+        try { almacen.setItem(clave, JSON.stringify(lista)); } catch (e) { /* solo en memoria */ }
+      },
+    };
+  }
+
+  /** Identidad de una consulta: si cambió al llegar la respuesta, la respuesta ya no corresponde. */
+  const firma = f => JSON.stringify([f.reporte, f.clues, f.campos, f.usuario, f.puesto]);
+
+  const pendiente = p => [p.folio, p.vacuna, p.dosis, p.fecha].filter(Boolean).join(' · ') + (p.motivo ? ': ' + p.motivo : '');
+  const total = (etiqueta, valor) => ({ etiqueta, valor });
+  const ADAPTADORES = {
+    conteoAnexos: r => ({ totales: [total('Personas en los anexos', r.total)], columnas: ['Anexo', 'Mujeres', 'Hombres', 'Total'],
+      filas: r.total ? r.filas.map(x => [x.anexo, x.mujeres, x.hombres, x.total]) : [] }),
+    resumenCensoCartillas: r => ({ totales: [total('Cartillas entregadas', r.total)], columnas: ['Tipo de cartilla', 'Total'],
+      filas: r.filas.map(x => [x.tipo, x.total]), pendientes: (r.excluidas || []).map(pendiente) }),
+    dosisAplicadas: r => ({ totales: [total('Dosis aplicadas', r.total)], columnas: ['Vacuna', 'Dosis', 'Aplicadas'],
+      filas: r.filas.map(x => [x.vacuna, x.dosis, x.total]) }),
+    informeSisBiologicos: r => ({
+      totales: [total('Dosis en el informe', r.contadas), total('Dosis aplicadas en el mes', r.total)].concat(r.influenza ? [total('Antiinfluenza (su hoja)', r.influenza)] : []),
+      columnas: ['Vacuna', 'Grupo / dosis', 'Clave', 'Total'], filas: r.filas.filter(f => f.total).map(f => [f.vacuna, f.grupo, f.clave, f.total]),
+      pendientes: (r.pendientes || []).map(pendiente),
+      avisos: (r.sinDesglose || []).length ? [r.sinDesglose.length + ' dosis de personas «indígena o afromexicana» sin indicar cuál: no se cuentan en esas columnas.'] : [] }),
+    resumenSis06p: r => ({ totales: [total('Dosis anotadas', r.contadas), total('Antiinfluenza en «Otros biológicos»', r.influenza), total('Solo en el total', r.soloTotal)],
+      pendientes: (r.pendientes || []).map(pendiente), avisos: r.omitidas ? [r.omitidas + ' dosis sin renglón en este formato.'] : [] }),
+    informeEstadoNutricional: r => ({
+      totales: [total('Menores de 20 años vacunados', r.vacunados), total('Con peso y talla', r.valorados)],
+      columnas: ['Indicador', 'Grupo', 'Valoración', 'Clave', 'Total'],
+      filas: r.filas.filter(f => f.total).map(f => [f.indicador, f.grupo, f.clasificacion.toLowerCase().replace('desnutricion', 'desnutrición'), f.clave, f.total]),
+      avisos: [r.sinMedir && r.sinMedir + ' sin peso y talla capturados.', r.sinValorar && r.sinValorar + ' por corregir (falta el sexo o la talla sale de la tabla).',
+        r.sinRenglon && r.sinRenglon + ' de 10 a 19 años con valoración normal: la máscara no tiene renglón para ellos.',
+        'Cada persona cuenta una vez, con su última medición. En el SIS estas claves son de control nutricional: si la consulta también las reporta, no sume dos veces a la misma persona.'].filter(Boolean) }),
+    resumenCampana: r => {
+      const columnas = r.columnas, porVacuna = {};
+      let contadas = 0;
+      r.resumen.clasificadas.forEach(a => {
+        const i = columnas.findIndex(c => a.fecha >= c.desde && a.fecha <= c.hasta);
+        if (i < 0) return;
+        const fila = porVacuna[a.vacuna] || (porVacuna[a.vacuna] = columnas.map(() => 0));
+        fila[i]++; contadas++;
+      });
+      return { totales: [total('Aplicaciones clasificadas', contadas), total('Pendientes de revisión', r.resumen.pendientes.length)],
+        columnas: ['Vacuna'].concat(columnas.map(c => c.etiqueta), 'Total'),
+        filas: Object.keys(porVacuna).sort().map(v => [v].concat(porVacuna[v], porVacuna[v].reduce((t, n) => t + n, 0))),
+        pendientes: r.resumen.pendientes.map(pendiente) };
+    },
+    conteoInvernal: r => ({ totales: [total('Registros (persona y fecha)', r.total), total('Con influenza', r.influenza), total('Con COVID-19', r.covid)],
+      pendientes: (r.avisos || []).map(pendiente) }),
+    conteoMigrantes: r => ({ totales: [total('Dosis a población migrante', r.total)], columnas: ['Grupo de edad', 'Dosis'],
+      filas: r.total ? r.edades.filter(e => e.total).map(e => [e.grupo, e.total]) : [], pendientes: (r.pendientes || []).map(pendiente) }),
+  };
+
+  /** Resultado versionado, igual para todas las consultas: { version, totales, columnas, filas, avisos, pendientes }. */
+  function numerico(consulta, respuesta) {
+    return Object.assign({ version: 1, consulta, columnas: [], filas: [], avisos: [], pendientes: [] }, ADAPTADORES[consulta](respuesta));
+  }
+
+  /** Semana, mes o temporada de la campaña como fechas; null en «periodo libre» (las escribe la persona). */
+  function periodoCampana(Campana, { modo, desde, mes }) {
+    if (modo === 'rango') return null;
+    if (modo === 'temporada') return { desde: Campana.INICIO, hasta: Campana.FIN };
+    try {
+      const columnas = Campana.periodosConcentrado(modo, modo === 'mes' ? mes : desde);
+      return { desde: columnas[0].desde, hasta: columnas[columnas.length - 1].hasta };
+    } catch (e) { return { desde: '', hasta: '' }; }  // fuera de la campaña o sin elegir
+  }
+
+  const deBase64 = b => (typeof Buffer !== 'undefined' ? new Uint8Array(Buffer.from(b, 'base64')) : Uint8Array.from(atob(b), c => c.charCodeAt(0)));
+
+  /** Máscara SIS, CSV y SIS-06-P del mes. f = { llamar, clues, mes } -> { nombre, archivos: [{nombre, bytes}], faltan } */
+  async function paqueteSis({ llamar, clues, mes }) {
+    if (!clues) throw new Error('Seleccione la unidad (CLUES)');
+    if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) throw new Error('Indique el mes del paquete SIS');
+    const ultimo = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).getUTCDate();
+    const excel = async (fn, f) => { const x = await llamar(fn, f); return { nombre: x.nombre, bytes: deBase64(x.base64) }; };
+    const piezas = [
+      ['Máscara SIS', () => excel('generarExcelSisUnidadMedica', { clues, mes })],
+      ['CSV', async () => ({ nombre: 'SIS_BIOLOGICOS_' + clues + '_' + mes.replace('-', '') + '.csv',
+        bytes: new TextEncoder().encode((await llamar('informeSisBiologicos', { clues, mes })).csv) })],
+      ['SIS-06-P', () => excel('generarExcelSis06P', { clues, desde: mes + '-01', hasta: mes + '-' + ultimo })],
+    ];
+    const archivos = [], faltan = [];
+    let primero = null;
+    for (const [etiqueta, armar] of piezas) {
+      try { archivos.push(await armar()); } catch (e) {
+        if (e.sesion) throw e;
+        primero = primero || e;
+        faltan.push(etiqueta + ': ' + e.message);
+      }
+    }
+    if (!archivos.length) throw primero;
+    return { nombre: 'Paquete_SIS_' + clues + '_' + mes.replace('-', '') + '.zip', archivos, faltan };
+  }
+
+  /* ------------------------------------------------------------------ pantalla */
+  const PARAMETROS = {
+    conteoAnexos: c => ({ clues: c.clues, desde: c.v('impDesde'), hasta: c.v('impHasta') }),
+    dosisAplicadas: c => ({ clues: c.clues, desde: c.v('impDesde'), hasta: c.v('impHasta') }),
+    resumenCensoCartillas: c => ({ clues: c.clues, mes: c.v('sisMes') }),
+    informeSisBiologicos: c => ({ clues: c.clues, mes: c.v('sisMes') }),
+    informeEstadoNutricional: c => ({ clues: c.clues, mes: c.v('sisMes') }),
+    resumenSis06p: c => ({ clues: c.clues, desde: c.v('sis06Desde'), hasta: c.v('sis06Hasta') || c.v('sis06Desde') }),
+    resumenCampana: c => ({ clues: c.clues, modo: c.v('campModo'), desde: c.v('campDesde'), mes: c.v('campMes') }),
+    conteoInvernal: c => ({ clues: c.clues, desde: c.v('censoInvDesde'), hasta: c.v('censoInvHasta') || c.v('censoInvDesde') }),
+    conteoMigrantes: c => ({ clues: c.clues, desde: c.v('migrantesDesde'), hasta: c.v('migrantesHasta') || c.v('migrantesDesde') }),
+  };
+
+  /**
+   * opciones: { doc, contexto() -> {capacidades, supabase, rol, pestanas, usuario, puesto, ambito}, clues() -> CLUES,
+   *   llamar(fn, f), abrirPestana(tab), almacen, limpiar() (borra resultados de formato),
+   *   alElegir(reporte) (prepara su panel), alFiltrar() (campos derivados, antes de comparar filtros) }
+   */
+  function montar(o) {
+    const doc = o.doc, $ = s => doc.querySelector(s);
+    const el = (tag, props, ...hijos) => {
+      const n = doc.createElement(tag);
+      Object.assign(n, props || {});
+      hijos.forEach(h => n.append(h));
+      return n;
+    };
+    let activo = '', vista = '', lista = [], favs = null, duenio = '', consulta = 0, firmaPantalla = '';
+    const actual = () => lista.find(r => r.id === activo);
+    const valor = id => { const n = doc.getElementById(id); return n ? n.value : ''; };
+    const firmaDe = () => {
+      const c = o.contexto(), r = actual();
+      return firma({ reporte: activo, clues: o.clues(), campos: ((r && r.periodo) || []).map(valor), usuario: c.usuario, puesto: c.puesto });
+    };
+
+    function limpiar() {
+      consulta++;
+      firmaPantalla = firmaDe();
+      $('#crResultado').replaceChildren();
+      $('#crConsultar').disabled = false;
+      o.limpiar();
+    }
+
+    /** Mosaicos; los favoritos van primero. */
+    function pintarLista() {
+      const fav = favs.lista(), caja = $('#crLista');
+      const visibles = buscar(lista, $('#crBuscar').value);
+      caja.replaceChildren(...visibles.filter(r => fav.includes(r.id)).concat(visibles.filter(r => !fav.includes(r.id))).map(r => {
+        const b = el('button', { type: 'button', className: 'cr-item' }, (fav.includes(r.id) ? '★ ' : '') + r.titulo, el('small', {}, r.sub));
+        b.setAttribute('aria-pressed', String(r.id === activo));
+        b.dataset.abrir = r.id;
+        return b;
+      }));
+      if (!visibles.length) caja.append(el('p', { className: 'hint' }, lista.length ? 'No se encontraron formatos.' : 'Su perfil no tiene reportes ni formatos en esta sección.'));
+    }
+
+    function pintarDetalle() {
+      const r = actual();
+      $('#crDetalle').hidden = !r;
+      if (!r) return;
+      if (!r.acceso && !r.vistas.includes(vista)) vista = r.vistas[0];
+      $('#crTitulo').textContent = r.titulo;
+      $('#crDesc').textContent = r.desc;
+      const fav = favs.lista().includes(r.id);
+      $('#crFav').setAttribute('aria-pressed', String(fav));
+      $('#crFav').textContent = fav ? '★ Favorito' : '☆ Favorito';
+      const tabs = $('#crVistas');
+      tabs.replaceChildren();
+      tabs.hidden = !!r.acceso || r.vistas.length < 2;
+      (r.vistas || []).forEach(v => {
+        const b = el('button', { type: 'button', className: 'cr-vista' }, v === 'numerico' ? 'Numérico' : 'Formato oficial');
+        b.setAttribute('aria-pressed', String(v === vista));
+        b.dataset.vista = v;
+        tabs.append(b);
+      });
+      const capacidades = o.contexto().capacidades, supabase = o.contexto().supabase;
+      doc.querySelectorAll('#crDetalle [data-reporte]').forEach(n => { n.hidden = !n.dataset.reporte.split(' ').includes(r.id); });
+      doc.querySelectorAll('#crDetalle [data-solo]').forEach(n => { n.classList.toggle('cr-oculto', n.dataset.solo !== vista || !!r.acceso); });
+      doc.querySelectorAll('#crDetalle [data-cap]').forEach(n => { n.classList.toggle('cr-sin-permiso', supabase && !(capacidades || []).includes(n.dataset.cap)); });
+      $('#crNumerico').hidden = !!r.acceso || vista !== 'numerico';
+      $('#crAcceso').hidden = !r.acceso;
+      o.alElegir(r);
+    }
+
+    function pintar() {
+      const c = o.contexto();
+      lista = disponibles(c);
+      const nuevoDuenio = (c.usuario || '') + '|' + (c.puesto || '') + '|' + (c.capacidades || []).join(',');
+      if (nuevoDuenio !== duenio) {  // otra cuenta o puesto: nada de lo consultado antes se queda en pantalla
+        duenio = nuevoDuenio;
+        favs = favoritos(o.almacen, c);
+        activo = '';
+        limpiar();
+      }
+      if (!actual()) activo = (lista.find(r => !r.acceso) || lista[0] || {}).id || '';
+      $('#crAmbito').textContent = c.ambito || '';
+      pintarLista(); pintarDetalle();
+      o.alFiltrar();
+      if (firmaPantalla !== firmaDe()) limpiar();
+    }
+
+    function abrir(id) {
+      if (!lista.some(r => r.id === id)) return;
+      activo = id;
+      vista = '';  // primera vista del reporte: el formato oficial cuando lo hay
+      limpiar(); pintarLista(); pintarDetalle();
+      o.alFiltrar();
+      firmaPantalla = firmaDe();
+      $('#crDetalle').scrollIntoView({ block: 'start', behavior: 'smooth' });  // lo elegido queda a la vista
+    }
+
+    function mensaje(texto, error) {
+      $('#crResultado').replaceChildren(el('p', { className: 'msg ' + (error ? 'err' : 'ok') }, texto));
+    }
+
+    function pintarResultado(res, caja) {
+      const tarjetas = el('div', { className: 'cr-totales' }, ...res.totales.map(t =>
+        el('div', { className: 'cr-total' }, el('small', {}, t.etiqueta), el('b', {}, Number(t.valor).toLocaleString('es-MX')))));
+      caja.append(tarjetas);
+      if (res.filas.length) {
+        const maximo = Math.max(...res.filas.map(f => f[f.length - 1]), 1);
+        const cuerpo = el('tbody', {}, ...res.filas.map(f => {
+          const tr = el('tr', {}, ...f.map(v => el('td', {}, String(v))));
+          tr.lastChild.classList.add('cr-barra');
+          tr.lastChild.style.setProperty('--parte', Math.round(f[f.length - 1] / maximo * 100) + '%');
+          return tr;
+        }));
+        const encabezado = el('thead', {}, el('tr', {}, ...res.columnas.map(c => el('th', {}, c))));
+        caja.append(el('div', { className: 'tabla-wrap' }, el('table', {}, encabezado, cuerpo)));
+      } else if (res.totales.every(t => !t.valor)) {
+        caja.append(el('p', { className: 'hint' }, 'Sin registros con estos filtros.'));
+      }
+      res.avisos.forEach(a => caja.append(el('p', { className: 'hint' }, a)));
+      if (res.pendientes.length) {
+        caja.append(el('details', {}, el('summary', {}, res.pendientes.length + ' por revisar'),
+          el('ul', { className: 'hint' }, ...res.pendientes.map(p => el('li', {}, p)))));
+      }
+    }
+
+    async function consultar() {
+      const r = actual();
+      if (!r || !r.consultas.length) return;
+      if (!o.clues()) return mensaje('Seleccione la unidad (CLUES)', true);
+      // «Periodo libre» de campaña no tiene concentrado: solo la lista nominal.
+      const pedidas = r.consultas.filter(c => !(c.fn === 'resumenCampana' && valor('campModo') === 'rango'));
+      const turno = ++consulta, pedida = firmaDe();
+      $('#crConsultar').disabled = true;
+      mensaje('Consultando…');
+      // Una tras otra y cada una en su bloque: si una falla, las demás se muestran y esa no pinta cifras.
+      const bloques = [];
+      for (const c of pedidas) {
+        const caja = el('div', {});
+        if (c.titulo) caja.append(el('h4', {}, c.titulo));
+        try {
+          const f = PARAMETROS[c.fn]({ clues: o.clues(), v: valor });
+          if (f.desde && f.hasta && f.desde > f.hasta) throw new Error('La fecha «desde» es posterior a «hasta»');
+          const respuesta = await o.llamar(c.fn, f);
+          pintarResultado(numerico(c.fn, respuesta), caja);
+        } catch (e) {
+          if (e.sesion) break;
+          caja.append(el('p', { className: 'msg err' }, e.message));
+        }
+        if (turno !== consulta || pedida !== firmaDe()) return;
+        bloques.push(caja);
+      }
+      $('#crResultado').replaceChildren(...bloques);
+      $('#crConsultar').disabled = false;
+    }
+
+    const seccion = $('#imprimir');
+    seccion.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.abrir) return abrir(b.dataset.abrir);
+      if (b.dataset.vista) { vista = b.dataset.vista; return pintarDetalle(); }
+      if (b.id === 'crFav') { favs.alternar(activo); pintarLista(); return pintarDetalle(); }
+      if (b.id === 'crConsultar') return consultar();
+      if (b.id === 'crIr') {
+        const a = actual().acceso;
+        o.abrirPestana(actual().pestana);
+        // La sección destino puede tardar en mostrar el botón (consulta sus datos al abrirse).
+        const enfocar = intentos => {
+          const n = doc.getElementById(a.foco);
+          if (n && n.offsetParent) { n.scrollIntoView({ block: 'center' }); n.focus({ preventScroll: true }); }
+          else if (intentos) setTimeout(() => enfocar(intentos - 1), 250);
+        };
+        enfocar(16);
+      }
+    });
+    $('#crBuscar').addEventListener('input', pintarLista);
+    // Cambiar unidad o periodo deja fuera lo consultado con los filtros anteriores. Los combos fijan el valor
+    // después del evento, por eso se revisa en la vuelta siguiente.
+    const revisar = () => { o.alFiltrar(); if (firmaPantalla !== firmaDe()) limpiar(); };
+    ['change', 'input', 'focusout', 'click'].forEach(t => seccion.addEventListener(t, () => setTimeout(revisar, 0)));
+
+    return { pintar };
+  }
+
+  return { REGISTRO, FAVORITOS_INICIALES, disponibles, buscar, favoritos, firma, numerico, periodoCampana, paqueteSis, montar };
+});
+
+</script>
+
 <script>
 // Solo IDs opacos, estado y firma (32 bits) en sessionStorage; nunca cargas nominales ni credenciales.
 (function () {
@@ -8576,6 +9098,7 @@ function aplicarPerfil() {
   $('#avisoInactivacion').hidden = !aviso;
   aplicarVista();
   acomodarBarraMovil();
+  if (typeof CENTRO !== 'undefined' && CENTRO) CENTRO.pintar();  // cambió la cuenta o el puesto
 }
 
 /** Ligas por público (?perfil=autoridades | operativo): solo ordenan el menú; los permisos son los de la sesión. */
@@ -10582,7 +11105,7 @@ async function cargarFormulario(folio) {
 async function cargarDosisPendientes() {
   const clues = CB.clues.valor || CBI.impClues.valor;
   const m = $('#pendMsg'), cont = $('#pendientes'), btn = $('#btnPendientes');
-  if (!clues) { m.className = 'msg err'; m.textContent = 'Seleccione la unidad en la pestaña Imprimir anexos'; return; }
+  if (!clues) { m.className = 'msg err'; m.textContent = 'Seleccione la unidad en la pestaña Información y reportes'; return; }
   btn.disabled = true;
   m.className = 'msg';
   try {
@@ -10702,6 +11225,13 @@ function descargarPdf(bytes, nombre, lista = '#impAvisos') {
     `<li><a href="${url}" target="_blank" download="${esc(nombre)}">Abrir ${esc(nombre)}</a></li>`);
 }
 
+/** Muestra el PDF en una pestaña ya abierta para imprimirlo desde el visor; queda la liga para volver a abrirlo. */
+function abrirPdf(ventana, bytes, nombre) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  ventana.location.href = url;
+  $('#impAvisos').insertAdjacentHTML('afterbegin',
+    `<li><a href="${url}" target="_blank" download="${esc(nombre)}">Descargar ${esc(nombre)}</a></li>`);
+}
 function descargarArchivo(bytes, nombre, tipo) {
   const url = URL.createObjectURL(new Blob([bytes], { type: tipo }));
   const a = document.createElement('a');
@@ -10745,6 +11275,7 @@ async function informeSis() {
   msgImp('Calculando informe SIS…');
   try {
     const r = await llamar('informeSisBiologicos', { clues, mes });
+    if (clues !== CBI.impClues.valor || mes !== $('#sisMes').value) return;  // cambiaron los filtros mientras llegaba
     const con = r.filas.filter(f => f.total);
     caja.hidden = false;
     caja.innerHTML = `<p class="hint"><b>${r.contadas}</b> de ${r.total} dosis aplicadas en ${esc(mes)} quedaron en el informe.` +
@@ -10824,34 +11355,6 @@ $('#btnSis06p').addEventListener('click', async () => {
   } catch (e) { msgImp(e.message, true); } finally { btn.disabled = false; }
 });
 
-/** Dosis aplicadas en la unidad en el periodo (sin previas), por vacuna y dosis. */
-/** Estado nutricional de quien se vacunó en el mes: conteos por renglón de la máscara SIS. */
-async function informeNutricional() {
-  const clues = CBI.impClues.valor, mes = $('#sisMes').value, btn = $('#btnNutricional'), caja = $('#nutResultado');
-  if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
-  if (!mes) return msgImp('Indique el mes del informe SIS', true);
-  btn.disabled = true;
-  msgImp('Contando…');
-  try {
-    const r = await llamar('informeEstadoNutricional', { clues, mes });
-    const con = r.filas.filter(f => f.total);
-    caja.hidden = false;
-    caja.innerHTML = `<p class="hint"><b>${r.valorados}</b> de ${r.vacunados} menores de 20 años vacunados en ${esc(mes)} tienen peso y talla.` +
-      (r.sinMedir ? ` A <b>${r.sinMedir}</b> no se le${r.sinMedir === 1 ? '' : 's'} capturó.` : '') +
-      (r.sinValorar ? ` ${r.sinValorar} por corregir (falta el sexo o la talla sale de la tabla).` : '') +
-      (r.sinRenglon ? ` ${r.sinRenglon} de 10 a 19 años con valoración normal: la máscara no tiene renglón para ellos.` : '') + `</p>` +
-      `<div class="tabla-wrap"><table><thead><tr><th>Indicador</th><th>Grupo</th><th>Valoración</th><th>Clave</th><th>Total</th></tr></thead><tbody>` +
-      (con.length ? con.map(f => `<tr><td>${esc(f.indicador)}</td><td>${esc(f.grupo)}</td><td>${esc(f.clasificacion.toLowerCase().replace('desnutricion', 'desnutrición'))}</td><td>${esc(f.clave)}</td><td><b>${f.total}</b></td></tr>`).join('')
-        : '<tr><td colspan="5">Sin mediciones en el mes.</td></tr>') + `</tbody></table></div>` +
-      `<p class="hint">Cada persona cuenta una vez, con su última medición. Estos totales ya salen en la hoja TARJETAS de la máscara SIS oficial. En el SIS estas claves son de control nutricional: si la consulta también las reporta, súmelas ahí sin contar dos veces a la misma persona.</p>`;
-    msgImp('');
-  } catch (e) { if (!e.sesion) msgImp(e.message, true); } finally { btn.disabled = false; }
-}
-$('#btnNutricional').addEventListener('click', informeNutricional);
-$('#nutBloque').hidden = !window.InformesSupabase;  // se arma con las ventanas de Supabase
-$('#censoInvernalBloque').hidden = !window.InformesSupabase;
-$('#anexoMigrantesBloque').hidden = !window.InformesSupabase;
-
 function claveCasasInforme() {
   return [CBI.impClues.valor, $('#migrantesDesde').value, $('#migrantesHasta').value || $('#migrantesDesde').value].join('|');
 }
@@ -10900,62 +11403,152 @@ $('#btnCensoInvPdf').addEventListener('click', () => formatoInvernalOMigrantes(f
 $('#btnMigrantesPdf').addEventListener('click', () => formatoInvernalOMigrantes(true, true));
 ['#migrantesDesde', '#migrantesHasta'].forEach(id => $(id).addEventListener('change', actualizarCasasInforme));
 
-async function contarDosisAplicadas() {
-  const clues = CBI.impClues.valor;
-  if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
-  const cont = $('#impConteo');
-  try {
-    const r = await llamar('dosisAplicadas', { clues, desde: $('#impDesde').value, hasta: $('#impHasta').value });
-    cont.hidden = false;
-    cont.innerHTML = r.filas.length
-      ? `<table><thead><tr><th>Vacuna</th><th>Dosis</th><th>Aplicadas</th></tr></thead><tbody>` +
-        r.filas.map(x => `<tr><td>${esc(x.vacuna)}</td><td>${esc(x.dosis)}</td><td>${x.total}</td></tr>`).join('') +
-        `<tr><td><b>Total</b></td><td></td><td><b>${r.total}</b></td></tr></tbody></table>`
-      : '<p class="hint" style="padding:16px">Sin dosis aplicadas en el periodo.</p>';
-  } catch (e) {
-    msgImp(e.message, true);
+/* ---------- Centro de Información y Reportes (motor/centro_reportes.js) ---------- */
+let CENTRO = null;
+function contextoCentro() {
+  const s = SESION || {};
+  return {
+    capacidades: s.capacidades, supabase: !!window.InformesSupabase, rol: s.rol,
+    pestanas: ['existencias', 'esavi', 'animales'].filter(t => !$('#tab-' + t).hidden),
+    usuario: (s.usuario || '') + ' ' + (s.nombre || ''), puesto: (s.rol || '') + ' ' + (s.ambito || ''),
+    ambito: !s.rol || s.rol === 'UNIVERSAL' ? '' : textoAmbito(s),
+  };
+}
+/** Lo que se consultó o generó con otra unidad, periodo o reporte no se queda en pantalla. */
+function limpiarResultadosImp() {
+  ['#sisResultado', '#censoCartRes', '#sis06pRes'].forEach(id => { $(id).hidden = true; $(id).innerHTML = ''; });
+  ['#impAvisos', '#censoInvAvisos', '#migrantesAvisos', '#impMsg'].forEach(id => { $(id).textContent = ''; });
+  $('#impMsg').className = 'msg';
+}
+/** Red de frío: los mismos controles de Existencias (y sus manejadores), traídos al centro mientras se usan ahí. */
+const PRESTAMO = [];
+function prestarRedFrio(alCentro) {
+  if (!alCentro) {
+    while (PRESTAMO.length) { const [nodo, marca] = PRESTAMO.pop(); marca.replaceWith(nodo); }
+    return;
   }
+  if (PRESTAMO.length) return;
+  ['exsLugarBloque', 'exsFormatoBloque', 'exsFormatosMov', 'exsActaBloque', 'exsMsg'].forEach(id => {
+    const nodo = document.getElementById(id), marca = document.createComment(id);
+    nodo.replaceWith(marca);
+    $('#crRedFrio').append(nodo);
+    PRESTAMO.push([nodo, marca]);
+  });
+}
+let REDFRIO_DE = '';
+function alElegirReporte(r) {
+  if (r.id !== 'redfrio') { REDFRIO_DE = ''; return prestarRedFrio(false); }
+  prestarRedFrio(true);
+  const de = SESION.usuario + '|' + SESION.ambito;
+  if (REDFRIO_DE !== de) { REDFRIO_DE = de; abrirExistencias(); }
+}
+/** El periodo de campaña vale para el concentrado y para la lista nominal. */
+function sincronizarCampana() {
+  if (!window.CampanaCENSIA || !window.CentroReportes) return;
+  const modo = $('#campModo').value, libre = modo === 'rango';
+  const p = CentroReportes.periodoCampana(CampanaCENSIA, { modo, desde: $('#campDesde').value, mes: $('#campMes').value });
+  if (p) { $('#censoInvDesde').value = p.desde; $('#censoInvHasta').value = p.hasta; }
+  $('#campRango').hidden = !libre;
+  $('#campConcentrado').hidden = libre;
+  $('#campPeriodo').textContent = p && p.desde ? `Del ${fechaMx(p.desde)} al ${fechaMx(p.hasta)}.` : '';
+}
+/** Con cuenta de unidad la unidad no se elige: basta su nombre arriba. */
+function textoAmbito(s) {
+  if (s.rol !== 'UNIDAD') return ({ COORDINACION: 'Ámbito de coordinación', JURISDICCION: 'Ámbito jurisdiccional', REGION: 'Ámbito regional', ESTADO: 'Ámbito estatal' })[s.ambito] || '';
+  const u = (CAT.unidades || []).find(x => x.clues === s.ambito);
+  return (u ? u.unidad + ' · ' : 'Su unidad · ') + s.ambito;
+}
+function pintarCentro() {
+  if (!window.CentroReportes || !SESION) return;
+  $('#impUnidadBloque').hidden = SESION.rol === 'UNIDAD' && !!CBI.impClues.valor;
+  CENTRO = CENTRO || CentroReportes.montar({
+    doc: document, contexto: contextoCentro, clues: () => CBI.impClues.valor, llamar, abrirPestana: activarTab,
+    almacen: { getItem: k => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v) },
+    limpiar: limpiarResultadosImp, alElegir: alElegirReporte, alFiltrar: sincronizarCampana,
+  });
+  CENTRO.pintar();
 }
 
-async function imprimirAnexo() {
-  const clues = CBI.impClues.valor;
-  const anexo = $('#impAnexo').value;
-  const desde = $('#impDesde').value, hasta = $('#impHasta').value;
-  $('#impAvisos').innerHTML = '';
+$('#btnPaqueteSis').addEventListener('click', async () => {
+  const clues = CBI.impClues.valor, mes = $('#sisMes').value, btn = $('#btnPaqueteSis');
   if (!clues) return msgImp('Seleccione la unidad (CLUES)', true);
-  if (desde && hasta && desde > hasta) return msgImp('La fecha "desde" es posterior a "hasta"', true);
+  btn.disabled = true;
+  msgImp('Armando el paquete SIS…');
+  try {
+    const p = await CentroReportes.paqueteSis({ llamar, clues, mes });
+    const zip = await ZipNavegador.armar(p.archivos.map(a => ({ getName: () => a.nombre, getBytes: () => a.bytes })));
+    descargarArchivo(zip, p.nombre, 'application/zip');
+    msgImp(p.faltan.length ? `Paquete INCOMPLETO (${p.archivos.length} de 3). Falta ${p.faltan.join('; ')}` : 'Paquete SIS listo: máscara, CSV y SIS-06-P. Revise los pendientes en «Numérico».', !!p.faltan.length);
+  } catch (e) { if (!e.sesion) msgImp(e.message, true); } finally { btn.disabled = false; }
+});
 
-  const btn = $('#btnImprimir');
+/** Imprimir: la pestaña se abre con el toque (si no, el navegador la bloquea) y recibe el PDF al terminar. */
+$('#btnImprimirDirecto').addEventListener('click', async () => {
+  const ventana = window.open('', '_blank');
+  if (ventana) ventana.document.write('<p style="font-family:sans-serif">Generando el PDF…</p>');
+  await imprimirAnexo(ventana);
+});
+
+async function imprimirAnexo(ventana) {
+  const clues = CBI.impClues.valor;
+  const elegido = $('#impAnexo').value;
+  const anexos = elegido === 'todos' ? ['1-A', '1-B', '1-C'] : [elegido];
+  const desde = $('#impDesde').value, hasta = $('#impHasta').value, papel = $('#impPapel').value;
+  $('#impAvisos').innerHTML = '';
+  const cerrar = () => { if (ventana) ventana.close(); };
+  if (!clues) { cerrar(); return msgImp('Seleccione la unidad (CLUES)', true); }
+  if (desde && hasta && desde > hasta) { cerrar(); return msgImp('La fecha "desde" es posterior a "hasta"', true); }
+
+  const btn = $('#btnImprimir'), directo = $('#btnImprimirDirecto');
+  directo.disabled = true;
   btn.disabled = true;
   btn.setAttribute('aria-busy', 'true');
   msgImp('Consultando registros…');
   try {
-    const [datos, rec] = await Promise.all([
-      llamar('datosParaAnexos', { clues, anexo, desde, hasta }),
-      RECURSOS_ANEXO[anexo] || llamar('recursosAnexo', anexo).then(r => (RECURSOS_ANEXO[anexo] = r)),
-      cargarLibreria('pdflib'),
-      cargarLibreria('fontkit')
-    ]);
-    if (!datos.registros.length) return msgImp('No hay personas del Anexo ' + anexo + ' en esa unidad y periodo', true);
-    msgImp('Generando PDF de ' + datos.registros.length + ' persona(s)…');
+    await Promise.all([cargarLibreria('pdflib'), cargarLibreria('fontkit')]);
     const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-    const fondo = bytes(rec.fondo);
-    const r = await LlenadoCENSIA.llenarAnexo({
-      PDFLib, mapa: rec.mapa, fondo, anexo,
-      registros: datos.registros, encabezado: datos.encabezado, referencia: new Date(), periodo: { desde, hasta },
-      equivalencias: (registro, v) => EquivalenciasCENSIA.claveFormato(anexo, registro, v),
-      papel: $('#impPapel').value,
-      letra: bytes(rec.letra), fontkit: window.fontkit  // Noto Sans, como el formato 2026
-    });
-    const nombre = ['Anexo', anexo.replace('-', ''), clues, desde || 'inicio', hasta || 'hoy',
-      $('#impPapel').value].filter(Boolean).join('_') + '.pdf';
-    descargarPdf(r.pdf, nombre);
-    msgImp('Listo: ' + datos.registros.length + ' persona(s) en ' + r.paginas + ' hoja(s).' +
-      (r.avisos.length ? ' Revise los avisos: hay dosis sin columna en el formato.' : ''));
-    $('#impAvisos').insertAdjacentHTML('beforeend', r.avisos.map(a => `<li>${esc(a)}</li>`).join(''));
+    const hechos = [], vacios = [], avisos = [];
+    for (const anexo of anexos) {
+      const [datos, rec] = await Promise.all([
+        llamar('datosParaAnexos', { clues, anexo, desde, hasta }),
+        RECURSOS_ANEXO[anexo] || llamar('recursosAnexo', anexo).then(r => (RECURSOS_ANEXO[anexo] = r)),
+      ]);
+      if (!datos.registros.length) { vacios.push(anexo); continue; }
+      msgImp('Generando PDF del ' + anexo + ': ' + datos.registros.length + ' persona(s)…');
+      const r = await LlenadoCENSIA.llenarAnexo({
+        PDFLib, mapa: rec.mapa, fondo: bytes(rec.fondo), anexo,
+        registros: datos.registros, encabezado: datos.encabezado, referencia: new Date(), periodo: { desde, hasta },
+        equivalencias: (registro, v) => EquivalenciasCENSIA.claveFormato(anexo, registro, v),
+        papel,
+        letra: bytes(rec.letra), fontkit: window.fontkit  // Noto Sans, como el formato 2026
+      });
+      hechos.push({ anexo, pdf: r.pdf, paginas: r.paginas, personas: datos.registros.length });
+      avisos.push(...r.avisos);
+    }
+    if (!hechos.length) { cerrar(); return msgImp('No hay personas del Anexo ' + anexos.join(', ') + ' en esa unidad y periodo', true); }
+    let pdf = hechos[0].pdf;
+    if (hechos.length > 1) {  // un solo archivo: se imprime de una vez
+      const junto = await PDFLib.PDFDocument.create();
+      for (const h of hechos) {
+        const origen = await PDFLib.PDFDocument.load(h.pdf);
+        (await junto.copyPages(origen, origen.getPageIndices())).forEach(p => junto.addPage(p));
+      }
+      pdf = await junto.save();
+    }
+    const nombre = [hechos.length > 1 ? 'Anexos' : 'Anexo', hechos.map(h => h.anexo.replace('-', '')).join('-'), clues, desde || 'inicio', hasta || 'hoy', papel]
+      .filter(Boolean).join('_') + '.pdf';
+    if (ventana && !ventana.closed) abrirPdf(ventana, pdf, nombre);
+    else descargarPdf(pdf, nombre);
+    msgImp('Listo: ' + hechos.reduce((t, h) => t + h.personas, 0) + ' persona(s) en ' + hechos.reduce((t, h) => t + h.paginas, 0) + ' hoja(s).' +
+      (vacios.length ? ' Sin personas en ' + vacios.join(', ') + '.' : '') +
+      (ventana === undefined ? '' : ventana && !ventana.closed ? ' Imprima desde la pestaña que se abrió.' : ' El navegador no dejó abrir la pestaña: se descargó el PDF.') +
+      (avisos.length ? ' Revise los avisos: hay dosis sin columna en el formato.' : ''));
+    $('#impAvisos').insertAdjacentHTML('beforeend', avisos.map(a => `<li>${esc(a)}</li>`).join(''));
   } catch (e) {
+    cerrar();
     msgImp(e.message, true);
   } finally {
+    directo.disabled = false;
     btn.disabled = false;
     btn.removeAttribute('aria-busy');
   }
@@ -11519,6 +12112,7 @@ async function registrarEsaviUnidad() {
 
 function activarTab(nombre) {
   if (nombre !== 'captura') cerrarCamara();
+  if (nombre === 'existencias') prestarRedFrio(false);
   if (window.LectorQR) LectorQR.cerrar();
   document.querySelectorAll('nav button[data-tab]').forEach(x => {
     const activo = x.dataset.tab === nombre;
@@ -11538,6 +12132,7 @@ function activarTab(nombre) {
   if (nombre === 'existencias') abrirExistencias();
   if (nombre === 'imprimir') {  // se adelantan las librerías del PDF mientras se eligen los filtros
     inicializarPeriodosImp();
+    pintarCentro();
     cargarLibreria('pdflib').catch(() => {});
     cargarLibreria('fontkit').catch(() => {});
   }
