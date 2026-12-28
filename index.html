@@ -4841,7 +4841,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
           <div class="campo"><label for="exsRLab">Laboratorio</label><input id="exsRLab" autocomplete="off"></div>
           <div class="campo"><label for="exsRFecha">Fecha en que se recibió</label><input id="exsRFecha" type="date"></div>
           <div class="campo"><label for="exsRHora">Hora (opcional)</label><input id="exsRHora" type="time"></div>
-          <div class="campo"><label for="exsRProc">Procedencia (obligatoria)</label><select id="exsRProc"><option value="CAMARA">Cámara jurisdiccional</option><option value="ALMACEN_ESTATAL">Almacén estatal</option><option value="OTRA_UNIDAD">Otra unidad</option><option value="OTRO">Otro</option></select></div>
+          <div class="campo"><label for="exsRProc">Procedencia (obligatoria)</label><select id="exsRProc"><option value="CAMARA">Cámara regional o jurisdiccional</option><option value="ALMACEN_ESTATAL">Almacén estatal</option><option value="OTRA_UNIDAD">Otra unidad</option><option value="OTRO">Otro</option></select></div>
           <div class="campo" id="exsRProcDetCampo" hidden><label for="exsRProcDet">Especifique unidad u otro origen</label><input id="exsRProcDet" autocomplete="off"></div>
           <div class="campo"><label for="exsRTemp">Temperatura al llegar en °C (opcional)</label><input id="exsRTemp" type="number" step="0.1" min="-50" max="60" inputmode="decimal" placeholder="Ej. 4.5"><input type="hidden" id="exsRTempOrig"><button type="button" class="btn sec" id="exsRConsultarTemp">Consultar datalogger (±30 min)</button><div id="exsRDatalogger" class="hint" role="status"></div></div>
           <div class="campo"><label for="exsRFrascos">Frascos recibidos</label><input id="exsRFrascos" type="number" min="1" inputmode="numeric"></div>
@@ -4862,7 +4862,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
       </fieldset>
       <fieldset id="exsInactivacion">
         <legend>Dar de baja frascos</legend>
-        <p class="hint">Merma, frascos vencidos o vacíos y lotes caducados. De preferencia lo hace el responsable de la unidad; también puede hacerlo la jefa de enfermería. Al guardar se descarga el acta oficial (Anexo J) en PDF tamaño carta y se avisa a la jurisdicción si hubo dosis perdidas.</p>
+        <p class="hint">Merma, frascos vencidos o vacíos y lotes caducados. De preferencia lo hace el responsable de la unidad; también puede hacerlo la jefa de enfermería. Al guardar se descarga el acta oficial (Anexo J) en PDF tamaño carta y se avisa al equipo regional y a la jurisdicción si hubo dosis perdidas.</p>
         <div id="exsIGrupos"></div>
         <details id="exsIAgregarBox"><summary>Agregar un frasco que el sistema no vio</summary>
           <div class="grid">
@@ -4892,7 +4892,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
         <legend>Accidente de red de frío</legend>
         <div id="exsArfPendientes"></div>
         <details id="exsArfBox"><summary>Registrar un accidente</summary>
-          <p class="hint">Los frascos que marque quedan bloqueados hasta recibir el dictamen del CENSIA: no los use ni los tire. Se descarga el Anexo I en PDF tamaño carta y se avisa a la jurisdicción, que lo envía al CENSIA por el nivel estatal.</p>
+          <p class="hint">Los frascos que marque quedan bloqueados hasta recibir el dictamen del CENSIA: no los use ni los tire. Se descarga el Anexo I en PDF tamaño carta y se avisa al equipo regional y a la jurisdicción, para que se envíe al CENSIA por el nivel estatal.</p>
           <div class="grid" id="exsArfCampos">
             <div class="campo"><label for="arfFecha">Fecha del accidente</label><input id="arfFecha" type="date"></div>
             <div class="campo"><label for="arfHora">Hora</label><input id="arfHora" type="time"></div>
@@ -5245,7 +5245,7 @@ main{max-width:1200px;margin:auto;padding:36px 40px 64px;min-width:0}.tab{displa
   </section>
   <!-- USUARIOS (solo región) -->
   <section id="usuarios" role="tabpanel" aria-labelledby="tab-usuarios" class="tab">
-    <div class="page-heading"><div><p class="eyebrow">ADMINISTRACIÓN</p><h2 id="heading-usuarios" tabindex="-1">Correos de avisos</h2><p class="description">Quién recibe los avisos de ESAVI por unidad, coordinación, jurisdicción y región. Las cuentas y los perfiles se dan en Nexo Sanitario.</p></div></div>
+    <div class="page-heading"><div><p class="eyebrow">ADMINISTRACIÓN</p><h2 id="heading-usuarios" tabindex="-1">Correos de avisos</h2><p class="description">Quién recibe los avisos de ESAVI por unidad, coordinación, equipo regional y jurisdicción. Las cuentas y los perfiles se dan en Nexo Sanitario.</p></div></div>
     <div class="filtros">
       <input id="usFiltro" placeholder="Buscar usuario, unidad o rol" autocomplete="off">
       <button class="btn sec" type="button" id="btnUsCrear">Agregar los que falten (desde el catálogo)</button>
@@ -6737,6 +6737,8 @@ var CELDAS_ESAVI = ["AI9", "Q9", "AB9", "T9", "E9", "E11", "P11", "AA11", "G14",
     aplicacionRegistrar: (folio, d) => ['censia_aplicacion_registrar',
       { p_folio: folio, p_datos: sinSolicitud(d), p_solicitud: d.requestId },
       r => Object.assign({}, r.resultado, r.vacunas ? { vacunas: r.vacunas } : {})],
+    // «Consultar último envío»: si el alta o la dosis quedó guardada.
+    solicitudEstado: id => ['censia_solicitud_estado', { p_solicitud: id }],
     personalListar: clues => ['censia_personal_listar', { p_clues: clues }],
     // Existencias por frasco e inactivación (etapa 3): solo con cuenta de Nexo.
     existenciasConsultar: lugar => ['censia_existencias', { p_lugar: lugar || '' }],
@@ -8972,7 +8974,8 @@ $('#btnConsultarEnvio').addEventListener('click', async () => {
     }
     msg(mensajes.join(' ') || 'No hay un envío reciente en esta pestaña.');
   } catch (e) {
-    msg('No se pudo consultar el estado. Inicie sesión y vuelva a consultar; conserve el mismo envío.', true);
+    // Si el servidor contestó, se muestra su motivo; si no, es la conexión y no se sabe nada del envío.
+    if (!(e && e.sesion)) msg(e && e.rechazada ? e.message : 'No se pudo consultar el envío. Revise la conexión y vuelva a consultar; no cambie los datos.', true);
   } finally { btn.disabled = false; btn.removeAttribute('aria-busy'); }
 });
 
@@ -10124,7 +10127,7 @@ document.addEventListener('change', e => {
 
 /* ---------- Usuarios (solo región) ---------- */
 let USUARIOS = [];
-const ROL_TXT = { UNIDAD: 'Unidad', COORDINACION: 'Coordinación', JURISDICCION: 'Jurisdicción', REGION: 'Región' };
+const ROL_TXT = { UNIDAD: 'Unidad', COORDINACION: 'Coordinación', JURISDICCION: 'Jurisdicción', REGION: 'Equipo regional' };
 
 async function cargarUsuarios() {
   try {
@@ -12541,7 +12544,7 @@ async function cargarExistencias() {
     const r = await llamar('existenciasConsultar', completo ? lugar : '');
     if (secuencia !== secuenciaExistencias) return;
     EX_BIOLOGICOS = r.biologicos;
-    $('#exLugares').innerHTML = r.camaras.map(c => `<option value="${esc(c)}">Cámara jurisdiccional</option>`).join('') +
+    $('#exLugares').innerHTML = r.camaras.map(c => `<option value="${esc(c)}">Cámara regional o jurisdiccional</option>`).join('') +
       CAT.unidades.map(u => `<option value="${esc(u.clues)}">${esc(u.unidad)}</option>`).join('');
     $('#exFilas').innerHTML = '';
     r.filas.forEach(filaExistencias);
@@ -12807,7 +12810,7 @@ $('#exsRGuardar').addEventListener('click', async () => {
     $('#exsRDatalogger').textContent = '';
     await cargarExistenciasFrasco(d.lugar);
     msgExs(`Recepción guardada: ${d.frascos} frasco(s) del lote ${d.lote}.` +
-      (r.loteNuevo ? ' El lote es nuevo: solo lo ve esta unidad al capturar hasta que la jurisdicción lo valide.' : ''));
+      (r.loteNuevo ? ' El lote es nuevo: solo lo ve esta unidad al capturar hasta que el equipo regional o la jurisdicción lo valide.' : ''));
   } catch (e) { if (!e.sesion) msgExs(e.message, true); } finally { btn.disabled = false; }
 });
 
